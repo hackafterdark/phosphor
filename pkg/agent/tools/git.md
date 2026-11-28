@@ -23,14 +23,19 @@ Argument contract:
   positional arguments as a JSON array (no shell syntax — no chaining,
   substitution, or redirection is possible). `args` must contain only
   flags/arguments and must never repeat the subcommand: run status with
-  short output as `{`subcommand`: `status`, `args`: [`--short`]}`, never
-  `{`subcommand`: `status`, `args`: [`status`]}`.
+  short output as `{"subcommand": "status", "args": ["--short"]}`, never
+  `{"subcommand": "status", "args": ["status"]}`.
 - For `diff` and `log`, positional arguments are revisions; to restrict the
   command to file paths, pass `--` and then the paths.
 - `add` takes file paths only; `checkout` without `-b` takes file paths only
   after `--`. `checkout -b <branch>` creates and switches to a new branch.
 - `push`, `pull`, and `fetch` accept at most the remote name `origin` plus
-  refspecs; remote URLs and arbitrary remote names are rejected.
+  refspecs; remote URLs and arbitrary remote names are rejected. `push`
+  accepts at most one refspec and no `--tags`, so the push policy always
+  classifies the single destination Git will update. Refspecs must be
+  plain refs: `@{u}`, `HEAD@{0}`, ancestry paths (`^`, `..`), and
+  wildcards are rejected so the secret and workflow gates always scan
+  exactly what the push transmits.
 
 Approval tiers:
 - Read-only commands (status, log, diff, show, branch listing, remote, tag

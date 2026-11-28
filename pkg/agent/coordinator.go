@@ -158,6 +158,11 @@ type coordinator struct {
 	redactionPolicy     *tools.Policy
 	redactionPolicyOnce sync.Once
 
+	// originPins persists the approved repository origin pin across git/gh
+	// tool rebuilds for this workspace, so a rebuild cannot re-seed and
+	// silently trust a changed origin without approval.
+	originPins *tools.OriginPinStore
+
 	// Skills discovery results (session-start snapshot).
 	allSkills    []*skills.Skill // Pre-filter: all discovered after dedup.
 	activeSkills []*skills.Skill // Post-filter: active skills only.
@@ -223,6 +228,7 @@ func NewCoordinator(
 		allSkills:    allSkills,
 		activeSkills: activeSkills,
 		skillTracker: skillTracker,
+		originPins:   tools.NewOriginPinStore(),
 	}
 	c.goalRuntime = goal.NewRuntime(goalService, c, notify, func() int {
 		if a := cfg.Config().Options.Agent; a != nil {
@@ -1171,13 +1177,13 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 	// until a repository exists, and remote operations stay disabled until
 	// the user configures an origin remote.
 	if gitTooling {
-		allTools = append(allTools, tools.NewGitTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Tools.Git, c.redactionPolicy))
+		allTools = append(allTools, tools.NewGitTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Tools.Git, c.redactionPolicy, c.originPins))
 	}
 	if ghTooling {
 		// The mediated gh tool runs host-side with the host's GitHub
 		// credential, pinned to the workspace repository via an
 		// approved origin remote and host-injected --repo.
-		allTools = append(allTools, tools.NewGhTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Tools.Gh, c.redactionPolicy))
+		allTools = append(allTools, tools.NewGhTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Tools.Gh, c.redactionPolicy, c.originPins))
 	}
 
 	// Add LSP tools if user has configured LSPs or auto_lsp is enabled (nil or true).

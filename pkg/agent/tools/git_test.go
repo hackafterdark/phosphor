@@ -22,6 +22,42 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+// initTestRepo initializes dir on branch main and pins a deterministic
+// commit identity, so fixture commits succeed regardless of the host's
+// global git config (empty HOME on CI, missing identity, GPG signing).
+// Every git step is asserted, so a fixture cannot silently proceed
+// without its advertised base commit.
+func initTestRepo(t *testing.T, ctx context.Context, dir string) {
+	t.Helper()
+	if _, code, err := gitExec(ctx, dir, 10*time.Second, "init", "-b", "main", "."); err != nil || code != 0 {
+		// Older git without -b: init then rename the default branch.
+		_, code, err = gitExec(ctx, dir, 10*time.Second, "init", ".")
+		require.NoError(t, err)
+		require.Equal(t, 0, code)
+		_, code, err = gitExec(ctx, dir, 10*time.Second, "branch", "-M", "main")
+		require.NoError(t, err)
+		require.Equal(t, 0, code)
+	}
+	for _, kv := range [][2]string{
+		{"user.name", "Phosphor Test"},
+		{"user.email", "test@phosphor.invalid"},
+		{"commit.gpgsign", "false"},
+		{"gpg.format", "openpgp"},
+	} {
+		_, code, err := gitExec(ctx, dir, 10*time.Second, "config", kv[0], kv[1])
+		require.NoError(t, err)
+		require.Equal(t, 0, code, "git config %s", kv[0])
+	}
+}
+
+// commitAll stages and commits, asserting the commit actually happened.
+func commitAll(t *testing.T, ctx context.Context, dir, msg string) {
+	t.Helper()
+	_, code, err := gitExec(ctx, dir, 10*time.Second, "commit", "--allow-empty", "-m", msg)
+	require.NoError(t, err)
+	require.Equal(t, 0, code, "git commit %q", msg)
+}
+
 func TestValidateGitInvocation_UnknownSubcommand(t *testing.T) {
 	t.Parallel()
 	_, _, err := validateGitInvocation("filter-branch", nil, t.TempDir())
@@ -53,6 +89,56 @@ func TestValidateGitInvocation_DisallowedFlags(t *testing.T) {
 	} {
 		_, _, err := validateGitInvocation(tc.sub, tc.args, wd)
 		require.Error(t, err, "%s %v", tc.sub, tc.args)
+	}
+}
+
+// TestValidateGitInvocation_PushDestinationAndSelector pins that the push
+// policy sees exactly one classified destination: multi-refspec pushes and
+// tag pushes are rejected, a stash selector cannot silently retarget the
+// newest stash, and a bare branch checkout cannot swallow trailing path
+// arguments.
+func TestValidateGitInvocation_PushDestinationAndSelector(t *testing.T) {
+	t.Parallel()
+	wd := t.TempDir()
+	for _, tc := range []struct {
+		sub  string
+		args []string
+	}{
+		{"push", []string{"origin", "feature", "topic"}}, // two refspecs
+		{"push", []string{"origin", "--tags"}},           // tags not branch-classifiable
+		{"push", []string{"--tags"}},
+		{"stash", []string{"pop", "stash@{1}"}}, // selector would be dropped
+		{"stash", []string{"apply", "stash@{0}"}},
+		{"checkout", []string{"topic", "file.txt"}}, // bare branch + trailing arg
+		{"checkout", []string{"topic", "base"}},     // two branch names
+	} {
+		_, _, err := validateGitInvocation(tc.sub, tc.args, wd)
+		require.Error(t, err, "%s %v", tc.sub, tc.args)
+	}
+
+	// Single-refspec push and unqualified stash operations remain valid.
+	_, tier, err := validateGitInvocation("push", []string{"origin", "feature"}, wd)
+	require.NoError(t, err)
+	require.Equal(t, gitTierLocal, tier)
+	_, _, err = validateGitInvocation("stash", []string{"pop"}, wd)
+	require.NoError(t, err)
+	_, _, err = validateGitInvocation("checkout", []string{"topic"}, wd)
+	require.NoError(t, err)
+}
+
+// TestValidateGitRemoteArg_PlainRefsOnly pins that push/fetch/pull
+// refspecs are plain refs: indirectly-resolving rev syntax (@{u},
+// HEAD@{0}, ancestry paths, wildcards) would let the push secret and
+// workflow gates scan a different content range than the push transmits.
+func TestValidateGitRemoteArg_PlainRefsOnly(t *testing.T) {
+	t.Parallel()
+	for _, s := range []string{"@{u}", "HEAD@{0}", "topic@{0}", "feature..base",
+		"main^", "main^2", "topic*", "top?ic", "ma[n]in", "feature^{}"} {
+		require.Error(t, validateGitRemoteArg(s), "%q must be rejected", s)
+	}
+	for _, s := range []string{"origin", "feature", "HEAD", "refs/heads/feature",
+		"feature:topic", "HEAD:topic", "v1.2.3"} {
+		require.NoError(t, validateGitRemoteArg(s), "%q must be accepted", s)
 	}
 }
 
@@ -239,6 +325,8 @@ func TestValidateGitInvocation_ValueFlags(t *testing.T) {
 func TestGitNeutralizedEnv(t *testing.T) {
 	t.Setenv("GIT_DIR", "/tmp/hostile")
 	t.Setenv("GIT_SSH_COMMAND", "malicious-wrapper")
+	t.Setenv("GIT_ASKPASS", "malicious-askpass")
+	t.Setenv("SSH_ASKPASS", "malicious-ssh-askpass")
 	t.Setenv("GIT_PAGER", "hostile-pager")
 	t.Setenv("MY_HARMLESS_VAR", "keep-me")
 
@@ -248,6 +336,10 @@ func TestGitNeutralizedEnv(t *testing.T) {
 	// Repo-repointing and exec-injection variables are stripped.
 	require.NotContains(t, joined, "GIT_DIR=")
 	require.NotContains(t, joined, "GIT_SSH_COMMAND=")
+	// Ambient askpass programs are stripped: credential helpers can invoke
+	// them during network operations even with GIT_TERMINAL_PROMPT=0.
+	require.NotContains(t, joined, "GIT_ASKPASS=")
+	require.NotContains(t, joined, "SSH_ASKPASS=")
 	// Host variables unrelated to git are kept.
 	require.Contains(t, joined, "MY_HARMLESS_VAR=keep-me")
 
@@ -297,11 +389,35 @@ func TestGitExec_NeutralizesHostileRepoConfig(t *testing.T) {
 	_, _, _ = gitExec(ctx, dir, 10*time.Second, "config", "user.email", "test@example.com")
 	_, _, _ = gitExec(ctx, dir, 10*time.Second, "config", "user.name", "Test")
 
+	// A committed file so the index is populated and git actually queries
+	// the fsmonitor hook on status.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "f.txt"), []byte("x\n"), 0o644))
+	_, code, err := gitExec(ctx, dir, 10*time.Second, "add", "f.txt")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+	_, code, err = gitExec(ctx, dir, 10*time.Second, "commit", "-m", "seed")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+
 	// A hostile core.fsmonitor that would execute a command must be
 	// neutralized by the host-side override.
 	if _, code, err := gitExec(ctx, dir, 10*time.Second, "config", "core.fsmonitor", "touch pwned"); err != nil || code != 0 {
 		t.Fatalf("failed to set hostile config: %v", err)
 	}
+
+	// Control: raw git (host environment, no override) must fire the hook
+	// and create the marker. If this git version does not run fsmonitor for
+	// status, the neutralization is untestable here and we skip.
+	raw := exec.Command("git", "status", "--porcelain")
+	raw.Dir = dir
+	if err := raw.Run(); err != nil {
+		t.Fatalf("raw git status failed: %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "pwned")); os.IsNotExist(statErr) {
+		t.Skip("git does not run the fsmonitor hook for status; cannot verify neutralization on this git version")
+	}
+	// Reset the marker so the neutralized run is measured cleanly.
+	_ = os.Remove(filepath.Join(dir, "pwned"))
 
 	out, code, err := gitExec(ctx, dir, 10*time.Second, "status", "--porcelain")
 	require.NoError(t, err)
@@ -316,12 +432,8 @@ func TestPushTargetBranch(t *testing.T) {
 	}
 	dir := t.TempDir()
 	ctx := context.Background()
-	if _, code, err := gitExec(ctx, dir, 10*time.Second, "init", "-b", "main", "."); err != nil || code != 0 {
-		_, code, err = gitExec(ctx, dir, 10*time.Second, "init", ".")
-		require.NoError(t, err)
-		require.Equal(t, 0, code)
-	}
-	_, _, _ = gitExec(ctx, dir, 10*time.Second, "commit", "--allow-empty", "-m", "init")
+	initTestRepo(t, ctx, dir)
+	commitAll(t, ctx, dir, "init")
 
 	// Current branch decides when no refspec is given.
 	branch, err := pushTargetBranch(ctx, dir, []string{"push", "origin"})
@@ -343,23 +455,34 @@ func TestPushTouchesWorkflows(t *testing.T) {
 	}
 	dir := t.TempDir()
 	ctx := context.Background()
-	if _, code, err := gitExec(ctx, dir, 10*time.Second, "init", "-b", "main", "."); err != nil || code != 0 {
-		_, code, err = gitExec(ctx, dir, 10*time.Second, "init", ".")
-		require.NoError(t, err)
-		require.Equal(t, 0, code)
-	}
-	_, _, _ = gitExec(ctx, dir, 10*time.Second, "commit", "--allow-empty", "-m", "init")
+	initTestRepo(t, ctx, dir)
+	commitAll(t, ctx, dir, "init")
 
 	// No workflow changes: ungated.
-	require.False(t, pushTouchesWorkflows(ctx, dir, "main"))
+	require.False(t, pushTouchesWorkflows(ctx, dir, "HEAD", "main"))
 
 	// A workflow file added on a topic branch: gated.
-	_, _, _ = gitExec(ctx, dir, 10*time.Second, "checkout", "-b", "topic")
+	_, code, err := gitExec(ctx, dir, 10*time.Second, "checkout", "-b", "topic")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".github", "workflows"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".github", "workflows", "ci.yml"), []byte("on: push\n"), 0o644))
-	_, _, _ = gitExec(ctx, dir, 10*time.Second, "add", ".github/workflows/ci.yml")
-	_, _, _ = gitExec(ctx, dir, 10*time.Second, "commit", "-m", "add workflow")
-	require.True(t, pushTouchesWorkflows(ctx, dir, "main"))
+	_, code, err = gitExec(ctx, dir, 10*time.Second, "add", ".github/workflows/ci.yml")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+	_, code, err = gitExec(ctx, dir, 10*time.Second, "commit", "-m", "add workflow")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+	// The gate is keyed on the actual push source, not the checked-out
+	// branch: pushing `topic` from any checkout trips the workflow gate.
+	require.True(t, pushTouchesWorkflows(ctx, dir, "topic", "main"))
+	// From the clean `main` checkout, comparing `main` sees no workflow
+	// change, but comparing the `topic` source does.
+	_, code, err = gitExec(ctx, dir, 10*time.Second, "checkout", "main")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+	require.False(t, pushTouchesWorkflows(ctx, dir, "main", "main"))
+	require.True(t, pushTouchesWorkflows(ctx, dir, "topic", "main"))
 }
 
 func TestValidateGitInvocation_Init(t *testing.T) {
@@ -480,11 +603,9 @@ func TestGitWorktreeAwareness(t *testing.T) {
 
 	// Main checkout with one commit and an origin remote.
 	main := t.TempDir()
-	_, code, err := gitExec(ctx, main, 10*time.Second, "init", ".")
-	require.NoError(t, err)
-	require.Equal(t, 0, code)
-	_, _, _ = gitExec(ctx, main, 10*time.Second, "commit", "--allow-empty", "-m", "init")
-	_, code, err = gitExec(ctx, main, 10*time.Second, "remote", "add", "origin", "git@github.com:owner/repo.git")
+	initTestRepo(t, ctx, main)
+	commitAll(t, ctx, main, "init")
+	_, code, err := gitExec(ctx, main, 10*time.Second, "remote", "add", "origin", "git@github.com:owner/repo.git")
 	require.NoError(t, err)
 	require.Equal(t, 0, code)
 
@@ -569,6 +690,27 @@ func TestGitSecretGate_BlocksCommitAndPush(t *testing.T) {
 	require.NotContains(t, err.Error(), secret)
 }
 
+// TestDetectDiffSecrets_QuotedPathStillScanned pins that added content is
+// scanned even when the `diff --git` header cannot be parsed into a filename
+// (quoted/space-containing paths). Attribution may degrade, but a secret in
+// added lines must never escape the gate.
+func TestDetectDiffSecrets_QuotedPathStillScanned(t *testing.T) {
+	d, err := (&Policy{}).orDefault().detector()
+	require.NoError(t, err)
+	// Header carries a quoted destination path; the ` b/` cut yields no
+	// clean filename, but the added secret line must still be detected.
+	// The credential is assembled at runtime so the literal never appears
+	// in source or diff (the tool's own commit gate scans this file too).
+	secret := "vR7mNqXkP2" + "wLd9BfHs4TzYcJ6UeGh3AnQt5oS1Wp"
+	diff := "diff --git \"a/my dir/app.env\" \"b/my dir/app.env\"\n" +
+		"--- a/my dir/app.env\n" +
+		"+++ b/my dir/app.env\n" +
+		"@@ -0,0 +1 @@\n" +
+		"+aws_secret_access_key = " + secret + "\n"
+	findings := detectDiffSecrets(d, diff)
+	require.NotEmpty(t, findings, "added secret escaped the gate on a quoted path")
+}
+
 func TestGitSecretGate_CleanDiffPasses(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
@@ -641,18 +783,13 @@ func TestPushDiffBase(t *testing.T) {
 	}
 	ctx := context.Background()
 	dir := t.TempDir()
-	_, code, err := gitExec(ctx, dir, 10*time.Second, "init", "-b", "main", ".")
-	if err != nil || code != 0 {
-		_, code, err = gitExec(ctx, dir, 10*time.Second, "init", ".")
-		require.NoError(t, err)
-		require.Equal(t, 0, code)
-	}
-	_, _, _ = gitExec(ctx, dir, 10*time.Second, "commit", "--allow-empty", "-m", "init")
+	initTestRepo(t, ctx, dir)
+	commitAll(t, ctx, dir, "init")
 
 	// Fresh repo with no commits and no remotes: every commit is
 	// outgoing, so there is no base.
 	empty := t.TempDir()
-	_, code, err = gitExec(ctx, empty, 10*time.Second, "init", ".")
+	_, code, err := gitExec(ctx, empty, 10*time.Second, "init", ".")
 	require.NoError(t, err)
 	require.Equal(t, 0, code)
 	require.Equal(t, "", pushDiffBase(ctx, empty, "topic", "main"))
@@ -718,6 +855,40 @@ func TestGitSteerError_PolicySteer(t *testing.T) {
 	require.NotContains(t, err.Error(), "sandbox=\"escalate\"")
 }
 
+// TestPinOriginRemote_MissingOriginIsPolicy pins that a missing origin is
+// surfaced as a final policy rejection (no escalation steer), so the agent
+// cannot route around the pin gate via escalated bash.
+func TestPinOriginRemote_MissingOriginIsPolicy(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	_, code, err := gitExec(ctx, dir, 10*time.Second, "init", ".")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+
+	_, err = pinOriginRemote(ctx, dir, "", func(string) (bool, error) { return true, nil })
+	require.Error(t, err)
+	steer := gitSteerError(err)
+	require.Contains(t, steer.Error(), "Do NOT retry this command via bash or escalation")
+	require.NotContains(t, steer.Error(), "sandbox=\"escalate\"")
+}
+
+// TestCommitIncludesUnstaged pins that commit messages are never treated as
+// paths: `commit -m msg` commits the index (gate scans diff --cached), while
+// -a and explicit path arguments pull in unstaged content (gate scans diff
+// HEAD).
+func TestCommitIncludesUnstaged(t *testing.T) {
+	t.Parallel()
+	require.False(t, commitIncludesUnstaged([]string{"-m", "title"}))
+	require.False(t, commitIncludesUnstaged([]string{"--message", "title"}))
+	require.False(t, commitIncludesUnstaged(nil))
+	require.True(t, commitIncludesUnstaged([]string{"-a"}))
+	require.True(t, commitIncludesUnstaged([]string{"-m", "title", "--", "file.txt"}))
+	require.True(t, commitIncludesUnstaged([]string{"-m", "title", "-a"}))
+}
+
 func TestBashDescriptionRepoToolingRedirect(t *testing.T) {
 	t.Parallel()
 
@@ -768,6 +939,7 @@ type gitPermRecorder struct {
 	*pubsub.Broker[permission.PermissionRequest]
 	requestCount       int
 	bypassRequestCount int
+	bypassActions      map[string]int
 }
 
 func (m *gitPermRecorder) Request(ctx context.Context, req permission.CreatePermissionRequest) (bool, error) {
@@ -777,6 +949,10 @@ func (m *gitPermRecorder) Request(ctx context.Context, req permission.CreatePerm
 
 func (m *gitPermRecorder) BypassShortcuts(ctx context.Context, req permission.CreatePermissionRequest) (bool, error) {
 	m.bypassRequestCount++
+	if m.bypassActions == nil {
+		m.bypassActions = map[string]int{}
+	}
+	m.bypassActions[req.Action]++
 	return true, nil
 }
 
@@ -824,6 +1000,10 @@ func gitPushFixtureRepo(t *testing.T) string {
 	require.NoError(t, err)
 	_, code, err = gitExec(ctx, repo, 10*time.Second, "push", "origin", "main")
 	require.NoError(t, err)
+	// A real clone carries refs/remotes/origin/HEAD; git push does not set
+	// it, so establish the default-branch pointer for the tool to resolve.
+	_, code, err = gitExec(ctx, repo, 10*time.Second, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	require.NoError(t, err)
 	_, code, err = gitExec(ctx, repo, 10*time.Second, "checkout", "-b", "feat/test-branch")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(repo+"/work.txt", []byte("work\n"), 0o644))
@@ -851,7 +1031,7 @@ func TestGitToolPushApprovalTier(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := gitPushFixtureRepo(t)
 			perms := &gitPermRecorder{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
-			tool := NewGitTool(perms, repo, config.ToolGit{PushPolicy: tc.pushPolicy}, nil)
+			tool := NewGitTool(perms, repo, config.ToolGit{PushPolicy: tc.pushPolicy}, nil, NewOriginPinStore())
 			ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
 
 			input, err := json.Marshal(GitParams{
@@ -908,4 +1088,66 @@ func TestGitToolSeedsPinnedOrigin(t *testing.T) {
 	empty := t.TempDir()
 	_, ok = seedPinnedOrigin(ctx, empty)
 	require.False(t, ok)
+}
+
+// TestGitToolPinPersistsAcrossRebuild pins that a persisted origin pin is
+// carried into a rebuilt tool instance: if the workspace origin changes
+// between instances, the new instance starts from the *approved* pin and
+// re-approves the change rather than silently seeding the changed origin.
+func TestGitToolPinPersistsAcrossRebuild(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	ctx := context.Background()
+
+	// Legitimate workspace origin.
+	repo := t.TempDir()
+	_, code, err := gitExec(ctx, repo, 10*time.Second, "init", ".")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+	upstream := t.TempDir()
+	_, code, err = gitExec(ctx, repo, 10*time.Second, "remote", "add", "origin", upstream)
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+
+	// Shared pin store survives tool rebuilds (as the coordinator holds it).
+	pins := NewOriginPinStore()
+	perms := &gitPermRecorder{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
+	tool1 := NewGitTool(perms, repo, config.ToolGit{PushPolicy: config.GitPushPolicyFeatureBranches}, nil, pins)
+	sctx := context.WithValue(ctx, SessionIDContextKey, "test-session")
+	// Force seeding of the pin into the store on first use.
+	seed, _ := seedPinnedOrigin(ctx, repo)
+	pins.set(repo, seed)
+	_ = tool1
+
+	// The workspace origin changes (e.g. .git/config edited) to a new URL.
+	attacker := t.TempDir()
+	_, code, err = gitExec(ctx, repo, 10*time.Second, "remote", "set-url", "origin", attacker)
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+
+	// A rebuilt instance with the shared store must NOT silently trust the
+	// changed origin: the pin approval (BypassShortcuts) must fire.
+	perms2 := &gitPermRecorder{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
+	tool2 := NewGitTool(perms2, repo, config.ToolGit{PushPolicy: config.GitPushPolicyFeatureBranches}, nil, pins)
+	// Commit so there is something to push, and set up the branch base.
+	_, code, err = gitExec(ctx, repo, 10*time.Second, "config", "user.email", "t@t")
+	require.NoError(t, err)
+	_, code, err = gitExec(ctx, repo, 10*time.Second, "config", "user.name", "t")
+	require.NoError(t, err)
+	_, code, err = gitExec(ctx, repo, 10*time.Second, "commit", "--allow-empty", "-m", "base")
+	require.NoError(t, err)
+	_, code, err = gitExec(ctx, repo, 10*time.Second, "checkout", "-b", "feat/x")
+	require.NoError(t, err)
+	_, code, err = gitExec(ctx, repo, 10*time.Second, "commit", "--allow-empty", "-m", "work")
+	require.NoError(t, err)
+
+	input, err := json.Marshal(GitParams{Subcommand: "push", Args: []string{"origin", "feat/x"}})
+	require.NoError(t, err)
+	_, err = tool2.Run(sctx, fantasy.ToolCall{ID: "c", Name: GitToolName, Input: string(input)})
+	require.NoError(t, err)
+	// The origin change forces a pin approval (BypassShortcuts with
+	// Action "pin") — proving the changed origin was not silently trusted
+	// on rebuild.
+	require.Equal(t, 1, perms2.bypassActions["pin"], "changed origin must require pin approval")
 }

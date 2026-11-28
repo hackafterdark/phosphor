@@ -159,7 +159,7 @@ var gitSpecs = map[string]gitSpec{
 		tier:      gitTierLocal,
 	},
 	"push": {
-		boolFlags: []string{"--dry-run", "--tags", "-u", "--set-upstream"},
+		boolFlags: []string{"--dry-run", "-u", "--set-upstream"},
 		kind:      gitArgRemoteRef,
 		tier:      gitTierLocal,
 	},
@@ -197,11 +197,16 @@ var gitBranchNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$`)
 // another repository or inject executable commands, so repo pinning and
 // neutralization cannot be overridden from the ambient environment.
 var gitEnvDrop = map[string]bool{
-	"GIT_DIR": true, "GIT_WORK_TREE": true, "GIT_SSH_COMMAND": true,
-	"GIT_SSH": true, "GIT_CONFIG": true, "GIT_CONFIG_GLOBAL": true,
+	"GIT_DIR": true, "GIT_WORK_TREE": true, "GIT_COMMON_DIR": true,
+	"GIT_SSH_COMMAND": true,
+	"GIT_SSH":         true, "GIT_CONFIG": true, "GIT_CONFIG_GLOBAL": true,
 	"GIT_CONFIG_SYSTEM": true, "GIT_INDEX_FILE": true,
 	"GIT_OBJECT_DIRECTORY": true, "GIT_ALTERNATE_OBJECT_DIRECTORIES": true,
 	"GIT_NAMESPACE": true,
+	// Credential helpers may invoke a hostile ambient askpass program
+	// during network operations; GIT_TERMINAL_PROMPT=0 alone does not
+	// neutralize it.
+	"GIT_ASKPASS": true, "SSH_ASKPASS": true,
 }
 
 // gitNeutralizedEnv returns the environment for every git invocation: the
@@ -243,6 +248,36 @@ func gitNeutralizedEnv() []string {
 	return env
 }
 
+// gitMaxOutputBytes bounds the bytes captured from a single git subprocess
+// for both stdout and stderr. Git commands run host-side and can emit
+// arbitrarily large patches (e.g. `git log -p` across a large push range);
+// capture is capped so no invocation can consume unbounded memory. Overflow
+// fails closed rather than buffering past the cap.
+const gitMaxOutputBytes = 8 << 20 // 8 MiB
+
+// cappedWriter accumulates writes up to limit bytes and records whether the
+// limit was exceeded. It never retains data past the limit.
+type cappedWriter struct {
+	buf      bytes.Buffer
+	limit    int
+	overflow bool
+}
+
+func (w *cappedWriter) Write(p []byte) (int, error) {
+	if w.overflow {
+		return len(p), nil
+	}
+	room := w.limit - w.buf.Len()
+	if len(p) > room {
+		if room > 0 {
+			w.buf.Write(p[:room])
+		}
+		w.overflow = true
+		return len(p), nil
+	}
+	return w.buf.Write(p)
+}
+
 // gitExec runs git host-side with the neutralized environment, pinned to
 // dir. It returns combined output and the process exit code.
 func gitExec(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, int, error) {
@@ -251,16 +286,20 @@ func gitExec(ctx context.Context, dir string, timeout time.Duration, args ...str
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = gitNeutralizedEnv()
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	stdout := &cappedWriter{limit: gitMaxOutputBytes}
+	stderr := &cappedWriter{limit: gitMaxOutputBytes}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 	err := cmd.Run()
-	out := stdout.String()
-	if stderr.Len() > 0 {
+	if stdout.overflow || stderr.overflow {
+		return "", 0, fmt.Errorf("git %s produced output exceeding %d bytes; refusing to buffer", args[0], gitMaxOutputBytes)
+	}
+	out := stdout.buf.String()
+	if stderr.buf.Len() > 0 {
 		if out != "" {
 			out += "\n"
 		}
-		out += stderr.String()
+		out += stderr.buf.String()
 	}
 	code := 0
 	if err != nil {
@@ -383,17 +422,33 @@ func validateGitInvocation(sub string, args []string, workingDir string) (argv [
 	// omitted and is rejected when it is anything else.
 	if spec.kind == gitArgRemoteRef {
 		hasPositional := false
+		refspecs := 0
 		for _, a := range argv[1:] {
-			if !strings.HasPrefix(a, "-") {
-				hasPositional = true
+			if strings.HasPrefix(a, "-") {
+				continue
+			}
+			if !hasPositional {
 				if a != "origin" {
 					return nil, 0, fmt.Errorf("remote %q is not allowed; only `origin` is pinned", a)
 				}
-				break
+				hasPositional = true
+				continue
+			}
+			// Positional after the remote is a refspec (push) or remote
+			// branch/ref (fetch, pull).
+			if sub == "push" {
+				refspecs++
 			}
 		}
 		if !hasPositional {
 			argv = append(argv, "origin")
+		}
+		// The push policy classifies a single destination; multiple
+		// refspecs would let Git push additional refs the policy did not
+		// classify (e.g. the default branch alongside a feature branch).
+		// Reject them instead of under-classifying.
+		if sub == "push" && refspecs > 1 {
+			return nil, 0, errors.New("push accepts at most one refspec; the policy classifies a single destination")
 		}
 	}
 
@@ -441,6 +496,16 @@ func validateGitRemoteArg(s string) error {
 		strings.HasPrefix(s, ".") || strings.HasPrefix(s, "/") || strings.HasPrefix(s, "~") {
 		return fmt.Errorf("force prefixes, deletions, and local paths are not allowed in remote position: %q", s)
 	}
+	// The push secret and workflow gates compose the resolved source ref
+	// into rev ranges (`base..source`). Rev syntax that resolves indirectly
+	// (@{u}, HEAD@{0}, ancestry paths, wildcards) could point the gate at
+	// different content than the push transmits, so refspecs must be
+	// plain refs. `git push` never uses these forms legitimately.
+	for _, tok := range []string{"@{", "..", "^", "*", "?", "["} {
+		if strings.Contains(s, tok) {
+			return fmt.Errorf("rev expression %q is not allowed in remote position; use a plain branch name or src:dst refspec", s)
+		}
+	}
 	return nil
 }
 
@@ -483,6 +548,11 @@ func validateStashArgs(sub string, args []string) (argv []string, tier gitTier, 
 	case "list":
 		return append(argv, args[0]), gitTierReadOnly, nil
 	case "pop", "apply":
+		// Selector support (stash@{N}) is outside the allowlist; dropping a
+		// trailing selector would silently operate on the newest stash.
+		if len(args) > 1 {
+			return nil, 0, fmt.Errorf("%s %s accepts no additional arguments (stash selectors are not supported)", sub, args[0])
+		}
 		return append(argv, args[0]), gitTierLocal, nil
 	default:
 		return nil, 0, fmt.Errorf("%s %q is not allowed (only list, pop, apply)", sub, args[0])
@@ -530,12 +600,17 @@ func validateCheckoutArgs(sub string, args []string, workingDir string) (argv []
 				argv = append(argv, a)
 				continue
 			}
-			// Bare checkout <branch>: branch switch, gated.
+			// Bare checkout <branch>: branch switch, gated. Only a single
+			// branch argument is allowed; trailing arguments (e.g. a path
+			// form) must go through the explicit "-- <paths>" form.
+			if branch != "" {
+				return nil, 0, errors.New("bare checkout accepts exactly one branch name")
+			}
 			if err := validateGitBranch(a); err != nil {
 				return nil, 0, err
 			}
+			branch = a
 			argv = append(argv, a)
-			return argv, gitTierGated, nil
 		}
 	}
 	if sawB {
@@ -555,6 +630,12 @@ func defaultBranch(ctx context.Context, dir string) string {
 		return ""
 	}
 	ref := strings.TrimSpace(out)
+	// Strip the remote-tracking prefix, preserving slash-separated branch
+	// names (e.g. refs/remotes/origin/feature/x -> feature/x).
+	const prefix = "refs/remotes/origin/"
+	if strings.HasPrefix(ref, prefix) {
+		return ref[len(prefix):]
+	}
 	if i := strings.LastIndex(ref, "/"); i >= 0 {
 		return ref[i+1:]
 	}
@@ -567,7 +648,9 @@ func defaultBranch(ctx context.Context, dir string) string {
 // feature-branch pushes stay unattended (YOLO/headless) only under the
 // "feature_branches" push policy.
 func gitPushGateTier(validated gitTier, branch, def string, touchesWorkflows bool, pushPolicy string) bool {
-	if branch == def || touchesWorkflows {
+	// Unknown default branch: cannot certify the target is non-default, so
+	// gate rather than risk an unattended push to the remote default.
+	if def == "" || branch == def || touchesWorkflows {
 		return true
 	}
 	return pushPolicy != config.GitPushPolicyFeatureBranches
@@ -599,9 +682,43 @@ func pushTargetBranch(ctx context.Context, dir string, argv []string) (string, e
 	return strings.TrimSpace(out), nil
 }
 
+// pushSourceRef returns the ref whose commits a push would transmit. For a
+// `src:dst` refspec it is `src`; for `HEAD:...` or a bare branch it is the
+// local branch (HEAD) being pushed. The secret and workflow gates scan this
+// ref so the content that actually leaves the repository is always checked,
+// even when the source differs from the checked-out branch.
+func pushSourceRef(ctx context.Context, dir string, argv []string) (string, error) {
+	var pos []string
+	for _, a := range argv[1:] {
+		if strings.HasPrefix(a, "-") || a == "origin" {
+			continue
+		}
+		pos = append(pos, a)
+	}
+	if len(pos) > 0 {
+		spec := pos[len(pos)-1]
+		if src, _, ok := strings.Cut(spec, ":"); ok {
+			if src == "" || src == "HEAD" {
+				return "HEAD", nil
+			}
+			return src, nil
+		}
+		// Bare `git push origin <branch>` transmits the local <branch>.
+		return spec, nil
+	}
+	// No refspec: the current branch decides.
+	out, code, err := gitExec(ctx, dir, 10*time.Second, "symbolic-ref", "--short", "HEAD")
+	if err != nil || code != 0 {
+		return "", errors.New("detached HEAD: push requires an explicit branch or refspec")
+	}
+	return strings.TrimSpace(out), nil
+}
+
 // pushTouchesWorkflows reports whether commits destined for the remote
 // include changes under .github/workflows/ (CI-secrets lateral movement).
-func pushTouchesWorkflows(ctx context.Context, dir, def string) bool {
+// It compares the actual push source ref against the base so a divergent
+// source branch cannot slip a workflow change past the gate.
+func pushTouchesWorkflows(ctx context.Context, dir, source, def string) bool {
 	if def == "" {
 		return false
 	}
@@ -612,7 +729,7 @@ func pushTouchesWorkflows(ctx context.Context, dir, def string) bool {
 			return false
 		}
 	}
-	out, code, err := gitExec(ctx, dir, 10*time.Second, "diff", "--name-only", base+"...HEAD", "--", ".github/workflows")
+	out, code, err := gitExec(ctx, dir, 10*time.Second, "diff", "--name-only", base+"..."+source, "--", ".github/workflows")
 	if err != nil || code != 0 {
 		slog.Warn("Unable to verify workflow changes for push; requiring explicit approval", "error", err)
 		return true
@@ -628,16 +745,19 @@ func pushTouchesWorkflows(ctx context.Context, dir, def string) bool {
 func gitSecretGate(ctx context.Context, dir string, policy *Policy, args ...string) error {
 	diff, code, err := gitExec(ctx, dir, 30*time.Second, args...)
 	if err != nil || code != 0 {
-		slog.Warn("Unable to scan outgoing diff for secrets; proceeding", "error", err)
-		return nil
+		// Fail closed: an incomplete scan cannot attest that the diff is
+		// clean, so the commit/push is blocked until the scan can run.
+		slog.Warn("Unable to scan outgoing diff for secrets; blocking operation", "error", err)
+		return fmt.Errorf("secret scan failed (%v); blocking the operation to keep credentials out of git history", err)
 	}
 	if diff == "" {
 		return nil
 	}
 	d, err := policy.orDefault().detector()
 	if err != nil {
-		slog.Warn("Secret detector unavailable; skipping commit/push secret gate", "error", err)
-		return nil
+		// Fail closed: without a detector the gate cannot attest clean.
+		slog.Warn("Secret detector unavailable; blocking commit/push", "error", err)
+		return fmt.Errorf("secret detector unavailable (%v); blocking the operation to keep credentials out of git history", err)
 	}
 	// Scan only added lines, attributed per file. Feeding the raw diff
 	// to gitleaks false-positives on commit metadata (40-char hex SHAs,
@@ -677,10 +797,12 @@ func detectDiffSecrets(d *gl.Detector, diff string) []diffSecret {
 	file := ""
 	var added []string
 	flush := func() {
-		if file == "" || len(added) == 0 {
-			added = nil
+		if len(added) == 0 {
 			return
 		}
+		// Scan regardless of whether the file header parsed: added content
+		// must never escape the secret gate. A mis-parsed header (quoted or
+		// space-containing path) only degrades attribution, not detection.
 		for _, f := range d.DetectString(egress.StripTokens(stripTokens(strings.Join(added, "\n")))) {
 			out = append(out, diffSecret{Finding: f, file: file})
 		}
@@ -775,21 +897,64 @@ func refExists(ctx context.Context, dir, ref string) bool {
 	return err == nil && code == 0
 }
 
-func NewGitTool(permissions permission.Service, workingDir string, gitCfg config.ToolGit, policy *Policy) fantasy.AgentTool {
+// OriginPinStore persists the approved repository origin pin across tool
+// instances for a workspace. The git/gh tools are rebuilt on model/config
+// updates; without persistence, a rebuild would re-seed the pin from the
+// (possibly changed) current origin and silently trust it. The store holds
+// the value the tool last approved or seeded, so a later instance starts
+// from the approved pin and re-approves any change to it.
+type OriginPinStore struct {
+	mu    sync.Mutex
+	byDir map[string]string
+}
+
+// NewOriginPinStore returns an empty pin store for use across git/gh tool
+// instances of the same workspace set.
+func NewOriginPinStore() *OriginPinStore {
+	return &OriginPinStore{byDir: make(map[string]string)}
+}
+
+// get returns the persisted pin for dir, if any.
+func (s *OriginPinStore) get(dir string) (string, bool) {
+	if s == nil {
+		return ``, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.byDir[dir]
+	return v, ok
+}
+
+// set records the approved/seeded pin for dir.
+func (s *OriginPinStore) set(dir, url string) {
+	if s == nil || url == `` {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.byDir[dir] = url
+}
+
+func NewGitTool(permissions permission.Service, workingDir string, gitCfg config.ToolGit, policy *Policy, pins *OriginPinStore) fantasy.AgentTool {
 	absWorkingDir, err := filepath.Abs(workingDir)
 	if err != nil {
 		absWorkingDir = workingDir
 	}
 	// pinnedOrigin holds the approved origin remote URL for this tool
-	// instance. An existing origin is seeded at construction so routine
-	// operations in already-pinned repositories never see a redundant
-	// pin prompt; any later origin transition (new URL after `git init`,
-	// or a changed URL, e.g. after the agent edited .git/config) still
-	// requires explicit user approval before remote operations run.
+	// instance. The pin is seeded once per workspace and persisted across
+	// tool rebuilds: a repository's existing origin is seeded on first use
+	// so routine operations never see a redundant pin prompt, but any later
+	// origin transition (new URL after `git init`, or a changed URL, e.g.
+	// after the agent edited .git/config) requires explicit user approval
+	// before remote operations run — and that approval survives a tool
+	// rebuild rather than being re-seeded from the changed origin.
 	var pinMu sync.Mutex
 	var pinnedOrigin string
-	if url, ok := seedPinnedOrigin(context.Background(), absWorkingDir); ok {
+	if url, ok := pins.get(absWorkingDir); ok {
 		pinnedOrigin = url
+	} else if url, ok := seedPinnedOrigin(context.Background(), absWorkingDir); ok {
+		pinnedOrigin = url
+		pins.set(absWorkingDir, url)
 	}
 	pushPolicy := gitCfg.GitPushPolicy()
 	return fantasy.NewAgentTool(
@@ -849,6 +1014,7 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 					pinMu.Lock()
 					pinnedOrigin = newPin
 					pinMu.Unlock()
+					pins.set(absWorkingDir, newPin)
 					span.SetAttributes(attribute.String("phosphor.git.origin_pin", newPin))
 				}
 			}
@@ -875,23 +1041,24 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 				if err != nil {
 					return fantasy.NewTextErrorResponse(err.Error()), nil
 				}
-				def := defaultBranch(ctx, absWorkingDir)
-				if def == "" {
-					def = "main"
-					if _, code, err := gitExec(ctx, absWorkingDir, 10*time.Second, "rev-parse", "--verify", "--quiet", "master"); err == nil && code == 0 {
-						def = "master"
-					}
+				source, err := pushSourceRef(ctx, absWorkingDir, argv)
+				if err != nil {
+					return fantasy.NewTextErrorResponse(err.Error()), nil
 				}
-				if gitPushGateTier(tier, branch, def, pushTouchesWorkflows(ctx, absWorkingDir, def), pushPolicy) {
+				def := defaultBranch(ctx, absWorkingDir)
+				if gitPushGateTier(tier, branch, def, pushTouchesWorkflows(ctx, absWorkingDir, source, def), pushPolicy) {
 					tier = gitTierGated
 				}
 				span.SetAttributes(attribute.String("phosphor.git.push_target", branch))
 
 				// Push secret gate: scan the outgoing commits (per-commit
 				// diffs, so secrets added and later removed still trip).
+				// The scan range ends at the actual push source so a
+				// divergent source branch cannot carry a credential past
+				// the gate.
 				gateArgs := []string{"log", "-p"}
 				if base := pushDiffBase(ctx, absWorkingDir, branch, def); base != "" {
-					gateArgs = append(gateArgs, base+"..HEAD")
+					gateArgs = append(gateArgs, base+".."+source)
 				}
 				if err := gitSecretGate(ctx, absWorkingDir, policy, gateArgs...); err != nil {
 					return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
@@ -1020,7 +1187,10 @@ func seedPinnedOrigin(ctx context.Context, dir string) (string, bool) {
 func pinOriginRemote(ctx context.Context, dir, pinned string, approve func(url string) (bool, error)) (string, error) {
 	url, ok := originURL(ctx, dir)
 	if !ok {
-		return "", errors.New("remote operations require an origin remote; the user must configure one (the agent cannot modify remotes)")
+		// Policy rejection (final): the agent cannot configure remotes, so
+		// escalating to bash would only bypass the pin gate. The user must
+		// configure origin.
+		return "", errors.New("Security violation: remote operations require an origin remote; the user must configure one (the agent cannot modify remotes)")
 	}
 	if url == pinned {
 		return pinned, nil
@@ -1036,10 +1206,25 @@ func pinOriginRemote(ctx context.Context, dir, pinned string, approve func(url s
 }
 
 // commitIncludesUnstaged reports whether a commit invocation would stage
-// additional tracked changes (-a, or explicit path arguments).
+// additional tracked changes (-a, or explicit path arguments). Commit
+// messages (-m/--message and their values) are not paths and must not be
+// treated as one: `git commit -m msg` commits the index, so the gate must
+// scan `diff --cached`, not `diff HEAD`.
 func commitIncludesUnstaged(args []string) bool {
-	for _, a := range args {
-		if a == "-a" || (!strings.HasPrefix(a, "-") && a != "--") {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-m" || a == "--message":
+			i++ // skip the message value
+		case a == "-a":
+			return true
+		case a == "--":
+			// Everything after `--` is a path argument.
+			return true
+		case strings.HasPrefix(a, "-"):
+			// Allowed bool/value flag (validation already passed).
+		default:
+			// Bare token: a path argument for a partial commit.
 			return true
 		}
 	}

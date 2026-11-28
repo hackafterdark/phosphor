@@ -8,13 +8,13 @@ into every call; `--repo`/`-R` cannot be supplied as arguments.
 
 Allowed subcommands:
 
-- `pr view` (read-only; `--comments`, `--json`)
+- `pr view` (read-only; `--comments`, `--json`; optional PR number, or omit to target the current branch's PR)
 - `pr create` (`--title`, `--body`, `--base`, `--label`, `--draft`, `--fill`)
 - `pr comment` (`--body`, optional PR number)
 - `pr checkout` (no flags; always requires explicit approval)
-- `issue view` (read-only; `--comments`, `--json`)
+- `issue view` (read-only; `--comments`, `--json`; optional issue number)
 - `issue comment` (`--body`, optional issue number)
-- `release view` (read-only; `--latest`, `--json`)
+- `release view` (read-only; `--json`; optional tag, or omit to target the latest release)
 
 Everything else — `gh api`, `gh auth`, `gh config`, `gh alias`,
 `gh ssh-key`, `gh gpg-key`, `gh extension`, `gh codespace`, `gh repo`,

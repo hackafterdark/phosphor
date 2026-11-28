@@ -69,8 +69,10 @@ the legitimate raw-git fallback for unsupported operations such as
 
 - Both tools operate only on the repository detected in the current
   workspace, pinned to its `origin` remote.
-- An existing `origin` remote is seeded at startup, so already-pinned
-  repositories never see a redundant pin prompt.
+- An existing `origin` remote is seeded on first use, so already-pinned
+  repositories never see a redundant pin prompt. The approved pin is
+  persisted for the workspace and carried into rebuilt tool instances, so
+  a rebuild cannot silently trust a changed origin.
 - The pin is explicit for changes: the first use of a new or changed
   `origin` URL (e.g. after `git init`, or because `.git/config` is
   writable by the file tools) requires an approval prompt (even in YOLO
@@ -113,6 +115,14 @@ The `tools.git.push_policy` option selects how `git push` is approved:
   startup. (`git fetch` and `gh pr create` remain local-tier operations
   that the normal permission policy handles.)
 
+The push policy classifies exactly one destination: `git push` accepts at
+most one refspec and `--tags` is not allowed, so Git can never push
+additional refs the policy did not classify. Refspecs must be plain refs
+(`@{u}`, `HEAD@{0}`, ancestry paths, and wildcards are rejected), so the
+commit-scan and workflow gates always inspect exactly the content the push
+transmits. When the remote's default branch cannot be established (no
+`refs/remotes/origin/HEAD`), the push is gated rather than guessed.
+
 Pushes to the default branch, diffs touching `.github/workflows/`, force
 pushes, and secret-gate hits stay gated or blocked regardless of the
 policy — there is no policy that allows unattended default-branch
@@ -128,14 +138,19 @@ Force pushes (`--force`, `-f`, `--force-with-lease`) are unreachable.
 
 - **Commit gate:** the staged diff is scanned with gitleaks before
   `git commit`; a finding blocks the commit with a redacted error naming
-  the rule and file.
+  the rule and file. `git commit -m …` scans the index; `-a` and path
+  commits additionally scan the tracked working-tree changes.
 - **Push gate:** outgoing commits (`git log -p` against the push base)
   are scanned before `git push`.
+- **Fail closed:** if a scan cannot run (subprocess error, timeout, or
+  detector unavailable), the commit or push is blocked rather than
+  allowed to proceed — an incomplete scan never attests "clean".
 - **GitHub write gate:** `--title`/`--body` content of `gh pr create`,
   `gh pr comment`, and `gh issue comment` is scanned before execution.
 - `gh` output (PR bodies, issue comments) is arbitrary user-authored
   text: it is redacted, defanged for control tokens, and wrapped as
-  untrusted external content before reaching the model.
+  untrusted external content before reaching the model. Output is
+  truncated before wrapping so the closing boundary marker is preserved.
 
 ## OTel trace trailer
 

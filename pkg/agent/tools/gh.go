@@ -36,7 +36,7 @@ const GhToolName = "gh"
 
 type GhParams struct {
 	Subcommand string   `json:"subcommand" description:"The gh subcommand to run, e.g. 'pr view', 'pr create', 'issue comment' (subcommand and sub-subcommand as one string)"`
-	Args       []string `json:"args,omitempty" description:"Flags and positional arguments for the subcommand, each as a separate array entry. --repo is injected by the tool and cannot be supplied. Never repeat the subcommand in args: for pr view with comments pass args [--comments] only."`
+	Args       []string `json:"args,omitempty" description:"Flags and positional arguments for the subcommand, each as a separate array entry. --repo is injected by the tool and cannot be supplied. Never repeat the subcommand in args: for pr view with comments pass args [\"123\", \"--comments\"] (or omit the number to target the current branch's PR)."`
 }
 
 //go:embed gh.md
@@ -92,7 +92,6 @@ var ghSpecs = map[string]ghSpec{
 		tier:       gitTierLocal,
 	},
 	"release view": {
-		boolFlags:  []string{"--latest"},
 		valueFlags: []string{"--json"},
 		tier:       gitTierReadOnly,
 	},
@@ -302,6 +301,11 @@ func ghOutputForModel(out, source string, policy *Policy) string {
 	out = redactSensitiveOutputForCommand(out, source, policy)
 	out = redactSecretsForTool(out, "", GhToolName, policy)
 	out = DefangSpecialTokens(out)
+	// Truncate the payload before wrapping so the closing boundary marker
+	// is always preserved; the wrap (open + close markers) is added after.
+	if len(out) > MaxOutputLength {
+		out = out[:MaxOutputLength] + "\n... output truncated ..."
+	}
 	return externalcontent.Wrap(out, source)
 }
 
@@ -324,20 +328,23 @@ func ghWorkspaceRepo(ctx context.Context, dir, pinned string, approve func(url s
 	return repo, newPin, nil
 }
 
-func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.ToolGh, policy *Policy) fantasy.AgentTool {
+func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.ToolGh, policy *Policy, pins *OriginPinStore) fantasy.AgentTool {
 	absWorkingDir, err := filepath.Abs(workingDir)
 	if err != nil {
 		absWorkingDir = workingDir
 	}
 	// pinnedOrigin holds the approved origin remote URL for this tool
-	// instance; every gh call resolves its --repo from it. An existing
-	// origin is seeded at construction so routine operations never see a
-	// redundant pin prompt; any later origin transition still requires
-	// explicit user approval.
+	// instance; every gh call resolves its --repo from it. The pin is seeded
+	// once per workspace and persisted across tool rebuilds, so a rebuild
+	// cannot re-seed and silently trust a changed origin; any later origin
+	// transition still requires explicit user approval.
 	var pinMu sync.Mutex
 	var pinnedOrigin string
-	if url, ok := seedPinnedOrigin(context.Background(), absWorkingDir); ok {
+	if url, ok := pins.get(absWorkingDir); ok {
 		pinnedOrigin = url
+	} else if url, ok := seedPinnedOrigin(context.Background(), absWorkingDir); ok {
+		pinnedOrigin = url
+		pins.set(absWorkingDir, url)
 	}
 	return fantasy.NewAgentTool(
 		GhToolName,
@@ -392,6 +399,7 @@ func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.T
 				pinMu.Lock()
 				pinnedOrigin = newPin
 				pinMu.Unlock()
+				pins.set(absWorkingDir, newPin)
 				span.SetAttributes(attribute.String("phosphor.gh.origin_pin", newPin))
 			}
 
@@ -450,9 +458,6 @@ func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.T
 			}
 			source := fmt.Sprintf("gh %s (repo %s)", params.Subcommand, repo)
 			out = ghOutputForModel(out, source, policy)
-			if len(out) > MaxOutputLength {
-				out = out[:MaxOutputLength] + "\n... output truncated ..."
-			}
 			if code != 0 {
 				return fantasy.NewTextErrorResponse(fmt.Sprintf("gh %s exited with code %d:\n%s", params.Subcommand, code, out)), nil
 			}

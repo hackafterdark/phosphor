@@ -60,15 +60,18 @@ func TestGhNeutralizedEnv_TokenOverride(t *testing.T) {
 
 func TestGhNeutralizedEnv_TokenOverrideFallback(t *testing.T) {
 	// Override configured but the variable is empty: host authentication
-	// is left untouched (fallback).
+	// is left untouched (fallback). GH_TOKEN is pinned to a synthetic host
+	// token so the assertion is independent of the developer's shell.
 	t.Setenv("GITHUB_TOKEN", "gho_HOSTTOKEN")
+	t.Setenv("GH_TOKEN", "gho_HOSTGH")
 	t.Setenv("PHOSPHOR_TEST_PAT_UNSET", "")
 
 	env := ghNeutralizedEnv(config.ToolGh{TokenEnv: "PHOSPHOR_TEST_PAT_UNSET"})
 	joined := strings.Join(env, "\n")
 
 	require.Contains(t, joined, "GITHUB_TOKEN=gho_HOSTTOKEN")
-	require.NotContains(t, joined, "GH_TOKEN=")
+	// Fallback preserves the host GH_TOKEN untouched.
+	require.Contains(t, joined, "GH_TOKEN=gho_HOSTGH")
 }
 
 func TestGhNeutralizedEnv_NoOverride(t *testing.T) {
