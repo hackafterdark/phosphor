@@ -49,6 +49,13 @@ themselves:
   retrying through 'bash' or escalation — escalation would bypass the
   guardrail that just fired.
 
+The redirection is steering, not enforcement: workspace-local mutations
+('git add', 'git commit') can still run through 'bash' and bypass the
+pre-commit secret gate. Operators who want a hard block can add 'git'
+and 'gh' to 'tools.bash.banned_commands'; note that this also removes
+the legitimate raw-git fallback for unsupported operations such as
+'git clone' and 'gh api'.
+
 ## Why mediated tools
 
 - `~/.config/gh/hosts.yml` and `~/.ssh` hold live credentials with
@@ -101,7 +108,7 @@ The `tools.git.push_policy` option selects how `git push` is approved:
 
 - `"prompt"` (default): every push requires interactive approval and
   fails closed in headless/scheduled runs.
-- `\"feature_branches\"`: YOLO and headless/scheduled runs may push any
+- `"feature_branches"`: YOLO and headless/scheduled runs may push any
   non-default branch without prompting, provided `origin` was pinned at
   startup. (`git fetch` and `gh pr create` remain local-tier operations
   that the normal permission policy handles.)
@@ -173,6 +180,7 @@ admin permissions.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
+| `tools.git.push_policy` | string | `"prompt"` | Approval posture for `git push`: `"prompt"` (always interactive, fails closed headless) or `"feature_branches"` (unattended pushes to non-default branches allowed). |
 | `tools.gh.token_env` | string | `""` | Environment variable holding a repo-scoped fine-grained PAT injected as `GH_TOKEN` into host-side `gh` calls. |
 
 Both tools are registered only for trusted workspaces (repo tooling

@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -10,8 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/fantasy"
 	"github.com/hackafterdark/phosphor/pkg/config"
 	"github.com/hackafterdark/phosphor/pkg/otel"
+	"github.com/hackafterdark/phosphor/pkg/permission"
+	"github.com/hackafterdark/phosphor/pkg/pubsub"
 	"github.com/stretchr/testify/require"
 	otelgo "go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -719,15 +723,29 @@ func TestBashDescriptionRepoToolingRedirect(t *testing.T) {
 
 	// With mediated git/gh tools available, bash describes the redirect
 	// and omits the raw git/gh workflow guidance.
-	on := bashDescription("/ws", config.ToolBash{}, nil, "test-model", true)
+	on := bashDescription("/ws", config.ToolBash{}, nil, "test-model", true, true)
 	require.Contains(t, on, "<repo_tooling>")
 	require.NotContains(t, on, "<git_commits>")
 	require.NotContains(t, on, "<pull_requests>")
 
 	// Without them, the legacy bash-side guidance is preserved verbatim.
-	off := bashDescription("/ws", config.ToolBash{}, nil, "test-model", false)
+	off := bashDescription("/ws", config.ToolBash{}, nil, "test-model", false, false)
 	require.NotContains(t, off, "<repo_tooling>")
 	require.Contains(t, off, "<git_commits>")
+	require.Contains(t, off, "<pull_requests>")
+
+	// Per-tool steering: disabling one mediated tool must not steer
+	// commands toward the tool that is not reachable.
+	gitOnly := bashDescription("/ws", config.ToolBash{}, nil, "test-model", true, false)
+	require.Contains(t, gitOnly, "<repo_tooling>")
+	require.Contains(t, gitOnly, "dedicated `git` tool")
+	require.NotContains(t, gitOnly, "dedicated `gh` tool")
+	require.Contains(t, gitOnly, "<pull_requests>")
+	ghOnly := bashDescription("/ws", config.ToolBash{}, nil, "test-model", false, true)
+	require.Contains(t, ghOnly, "<repo_tooling>")
+	require.Contains(t, ghOnly, "dedicated `gh` tool")
+	require.NotContains(t, ghOnly, "dedicated `git` tool")
+	require.Contains(t, ghOnly, "<git_commits>")
 }
 
 func TestGitPushGateTier(t *testing.T) {
@@ -742,6 +760,111 @@ func TestGitPushGateTier(t *testing.T) {
 	require.True(t, gitPushGateTier(gitTierLocal, "topic", "main", true, config.GitPushPolicyFeatureBranches))
 	// Unknown values fall back to the strict default.
 	require.True(t, gitPushGateTier(gitTierLocal, "topic", "main", false, "yolo"))
+}
+
+// gitPermRecorder records which permission path (Request vs
+// BypassShortcuts) a tool invocation took.
+type gitPermRecorder struct {
+	*pubsub.Broker[permission.PermissionRequest]
+	requestCount       int
+	bypassRequestCount int
+}
+
+func (m *gitPermRecorder) Request(ctx context.Context, req permission.CreatePermissionRequest) (bool, error) {
+	m.requestCount++
+	return true, nil
+}
+
+func (m *gitPermRecorder) BypassShortcuts(ctx context.Context, req permission.CreatePermissionRequest) (bool, error) {
+	m.bypassRequestCount++
+	return true, nil
+}
+
+func (m *gitPermRecorder) Grant(req permission.PermissionRequest) bool { return true }
+func (m *gitPermRecorder) Deny(req permission.PermissionRequest) bool  { return true }
+func (m *gitPermRecorder) GrantPersistent(req permission.PermissionRequest) bool {
+	return true
+}
+func (m *gitPermRecorder) AutoApproveSession(sessionID string)   {}
+func (m *gitPermRecorder) SetSkipRequests(skip bool)             {}
+func (m *gitPermRecorder) SkipRequests() bool                    { return false }
+func (m *gitPermRecorder) SetNonInteractive(nonInteractive bool) {}
+func (m *gitPermRecorder) IsNonInteractive() bool                { return false }
+func (m *gitPermRecorder) SubscribeNotifications(ctx context.Context) <-chan pubsub.Event[permission.PermissionNotification] {
+	return make(<-chan pubsub.Event[permission.PermissionNotification])
+}
+
+// gitPushFixtureRepo builds a repo with a main base commit and a
+// feature branch carrying one commit, backed by a bare upstream.
+func gitPushFixtureRepo(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	ctx := context.Background()
+	upstream := t.TempDir()
+	_, code, err := gitExec(ctx, upstream, 10*time.Second, "init", "--bare", ".")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+
+	repo := t.TempDir()
+	_, code, err = gitExec(ctx, repo, 10*time.Second, "init", ".")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+	_, code, err = gitExec(ctx, repo, 10*time.Second, "config", "user.email", "t@t")
+	require.NoError(t, err)
+	_, code, err = gitExec(ctx, repo, 10*time.Second, "config", "user.name", "t")
+	require.NoError(t, err)
+	_, code, err = gitExec(ctx, repo, 10*time.Second, "remote", "add", "origin", upstream)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(repo+"/base.txt", []byte("base\n"), 0o644))
+	_, code, err = gitExec(ctx, repo, 10*time.Second, "add", "base.txt")
+	require.NoError(t, err)
+	_, code, err = gitExec(ctx, repo, 10*time.Second, "commit", "-m", "base")
+	require.NoError(t, err)
+	_, code, err = gitExec(ctx, repo, 10*time.Second, "push", "origin", "main")
+	require.NoError(t, err)
+	_, code, err = gitExec(ctx, repo, 10*time.Second, "checkout", "-b", "feat/test-branch")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(repo+"/work.txt", []byte("work\n"), 0o644))
+	_, code, err = gitExec(ctx, repo, 10*time.Second, "add", "work.txt")
+	require.NoError(t, err)
+	_, code, err = gitExec(ctx, repo, 10*time.Second, "commit", "-m", "work")
+	require.NoError(t, err)
+	return repo
+}
+
+// TestGitToolPushApprovalTier pins the approval routing for pushes:
+// under feature_branches a non-default-branch push runs unattended
+// (permissions.Request, bypassable by YOLO/allowlists), while the
+// default prompt policy keeps it gated (BypassShortcuts).
+func TestGitToolPushApprovalTier(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		pushPolicy string
+		wantBypass int
+		wantLocal  int
+	}{
+		{"feature_branches", config.GitPushPolicyFeatureBranches, 0, 1},
+		{"prompt", config.GitPushPolicyPrompt, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := gitPushFixtureRepo(t)
+			perms := &gitPermRecorder{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
+			tool := NewGitTool(perms, repo, config.ToolGit{PushPolicy: tc.pushPolicy}, nil)
+			ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+
+			input, err := json.Marshal(GitParams{
+				Subcommand: "push",
+				Args:       []string{"-u", "origin", "feat/test-branch"},
+			})
+			require.NoError(t, err)
+			_, err = tool.Run(ctx, fantasy.ToolCall{ID: "call-1", Name: GitToolName, Input: string(input)})
+			require.NoError(t, err)
+			require.Equal(t, tc.wantBypass, perms.bypassRequestCount, "gated (BypassShortcuts) requests")
+			require.Equal(t, tc.wantLocal, perms.requestCount, "unattended (Request) requests")
+		})
+	}
 }
 
 func TestGitToolSeedsPinnedOrigin(t *testing.T) {

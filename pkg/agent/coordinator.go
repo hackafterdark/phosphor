@@ -1073,11 +1073,12 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 	// denies them, the agent runs with only the built-in native tools.
 	allowRepoTooling := config.WorkspaceToolingAllowed(c.cfg.WorkingDir())
 	// Bash's description steers git/gh commands to the mediated tools; the
-	// steering is only truthful while those tools are actually reachable
-	// (workspace trust AND agent tool allowlist).
-	repoTooling := allowRepoTooling &&
-		(slices.Contains(agent.AllowedTools, tools.GitToolName) ||
-			slices.Contains(agent.AllowedTools, tools.GhToolName))
+	// steering is only truthful for the tools this agent can actually
+	// reach (workspace trust AND agent tool allowlist, and for gh the
+	// presence of the gh binary).
+	gitTooling := allowRepoTooling && slices.Contains(agent.AllowedTools, tools.GitToolName)
+	ghTooling := allowRepoTooling && tools.GhAvailable() &&
+		slices.Contains(agent.AllowedTools, tools.GhToolName)
 
 	if slices.Contains(agent.AllowedTools, AgentToolName) {
 		agentTool, err := c.agentTool(ctx)
@@ -1126,7 +1127,7 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 	allTools = append(
 		allTools,
 		tools.NewUpdateGoalTool(c.goalService),
-		tools.NewBashTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Tools.Bash, c.cfg.Config().Options.Attribution, modelID, c.redactionPolicy, repoTooling),
+		tools.NewBashTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Tools.Bash, c.cfg.Config().Options.Attribution, modelID, c.redactionPolicy, gitTooling, ghTooling),
 		tools.NewPhosphorInfoTool(c.cfg, c.lspManager, c.allSkills, c.activeSkills, c.skillTracker),
 	)
 
@@ -1169,14 +1170,14 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 	// init` only; all other subcommands fail the workspace precondition
 	// until a repository exists, and remote operations stay disabled until
 	// the user configures an origin remote.
-	if allowRepoTooling {
+	if gitTooling {
 		allTools = append(allTools, tools.NewGitTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Tools.Git, c.redactionPolicy))
+	}
+	if ghTooling {
 		// The mediated gh tool runs host-side with the host's GitHub
 		// credential, pinned to the workspace repository via an
 		// approved origin remote and host-injected --repo.
-		if tools.GhAvailable() {
-			allTools = append(allTools, tools.NewGhTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Tools.Gh, c.redactionPolicy))
-		}
+		allTools = append(allTools, tools.NewGhTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Tools.Gh, c.redactionPolicy))
 	}
 
 	// Add LSP tools if user has configured LSPs or auto_lsp is enabled (nil or true).

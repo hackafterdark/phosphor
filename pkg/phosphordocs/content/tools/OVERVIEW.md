@@ -108,11 +108,11 @@ Phosphor provides a comprehensive suite of agent tools organized by function. Ea
 ## Quick Reference
 
 ```
-Total built-in tools: 35
+Total built-in tools: 37
 
 By category:
   File Operations:      9 tools (view, edit, write, append, multiedit, ls, glob, grep, view_node)
-  Shell:                1 tool  (bash)
+  Shell & Repo:         3 tools (bash, git, gh)
   Background Jobs:      2 tools (job_output, job_kill)
   Web & Network:        6 tools (fetch, download, agentic_fetch, web_fetch, web_search, sourcegraph)
   Code Intelligence:    3 tools (lsp_diagnostics, lsp_references, lsp_restart)
@@ -125,6 +125,10 @@ By category:
   Task Management:      2 tools (update_goal, todos)
 ```
 
+> `git` and `gh` are registered only for trusted workspaces, and `gh`
+> additionally requires the `gh` CLI on `PATH`; either can be turned off via
+> `options.disabled_tools`. See [Mediated git and gh tools](GIT_GH_MEDIATION.md).
+
 ## Deep Dives
 
 - [Edit Tools](./edit_tools.md) — In-depth documentation for `edit`, `multiedit`, `write`, and `append`.
@@ -132,6 +136,7 @@ By category:
 - [Semantic Search](./SEMANTIC_SEARCH.md) — Usage, parameters, and tips for `semantic_search`.
 - [Structural Search](../structural_search/) — Templates, languages, and usage patterns for `structural_search`.
 - [Scan Secrets](./SCAN_SECRETS.md) — Usage, parameters, masking behavior, and ignore files for `scan_secrets`.
+- [Mediated git and gh tools](./GIT_GH_MEDIATION.md) — Host-mediated `git`/`gh` tools: repo pinning, approval tiers, push policy, PAT override, and secret hygiene.
 - [Tool Search](./TOOL_SEARCH.md) — Deferred MCP tool schemas and on-demand discovery via `tool_search`.
 - [Codebase Indexing](../embeddings/CODEBASE_INDEXING.md) — Configuration, exclusion files, and how indexing works.
 - [MCP Tools](../hooks/) — Information about MCP server integration and dynamically loaded tools.

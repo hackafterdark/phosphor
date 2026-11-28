@@ -65,16 +65,19 @@ These rules apply whenever creating or updating commit messages, PR titles, or P
 - Good: "Improve color name lookup performance while keeping startup fast"
 </git_message_quality>
 
-{{- if .RepoTooling }}
+{{- if or .GitTooling .GhTooling }}
 <repo_tooling>
 # Mediated git/gh tools
 
-- Use the dedicated `git` and `gh` tools for all git and GitHub
-  operations instead of `bash`. Do NOT run `git` or `gh` commands
-  through `bash` while those tools are available: the mediated tools
-  perform repo-pinned host-side authentication without breaking the
-  sandbox.
-- Only use `bash` for git/gh when the operation is explicitly
+{{ if .GitTooling }}- Use the dedicated `git` tool for all git operations
+  instead of `bash`. Do NOT run `git` commands through `bash` while that
+  tool is available: the mediated tool performs repo-pinned host-side
+  authentication without breaking the sandbox.
+{{ end }}{{ if .GhTooling }}- Use the dedicated `gh` tool for all GitHub
+  operations instead of `bash`. Do NOT run `gh` commands through `bash`
+  while that tool is available: the mediated tool is pinned to the
+  workspace repository and runs host-side with the host's credential.
+{{ end }}- Only use `bash` for git/gh when the operation is explicitly
   unsupported by the mediated tools (e.g., `git clone`, `gh api`,
   `git submodule`), and explain why before requesting
   `sandbox="escalate"`.
@@ -82,7 +85,8 @@ These rules apply whenever creating or updating commit messages, PR titles, or P
   policy, do NOT retry that command through `bash` or escalation;
   resolve the issue or inform the user.
 </repo_tooling>
-{{- else }}
+{{- end }}
+{{- if not .GitTooling }}
 <commit_messages>
 Commit messages are for future readers scanning history. Before committing:
 
@@ -143,8 +147,7 @@ Notes: Use "git commit -am" when possible, don't stage unrelated files, NEVER up
 </git_commits>
 {{- end }}
 
-{{- if .RepoTooling }}
-{{- else }}
+{{- if not .GhTooling }}
 <pull_requests>
 {{ if .GhAvailable -}}
    Use the `gh` command for ALL GitHub tasks.
