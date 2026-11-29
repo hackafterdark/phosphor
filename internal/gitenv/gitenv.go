@@ -324,49 +324,26 @@ func versionAtLeast(v string, major, minor int) bool {
 	return a > major || (a == major && b >= minor)
 }
 
-// filterCache is a micro-cache for filter driver enumeration. Security
-// takes precedence over performance here: results are only reused
-// within a tiny TTL and only when the repository actually defines
-// drivers, so a hostile driver added after a benign call is picked up
-// immediately rather than served from a stale 'clean' cache entry.
-type filterCache struct {
-	mu      sync.Mutex
-	byDir   map[string]filterEntry
-	ttl     time.Duration
-	nowFunc func() time.Time
-}
-
-type filterEntry struct {
-	drivers []string
-	at      time.Time
-}
-
-var filters = &filterCache{
-	byDir:   make(map[string]filterEntry),
-	ttl:     2 * time.Second,
-	nowFunc: time.Now,
-}
-
 // drivers enumerates the repository's effective filter drivers,
 // including definitions reached via include.path/includeIf/config.worktree.
 // A failed enumeration is reported as an error so callers can fail
 // closed: proceeding without the blanking overrides would let a hostile
 // filter.<driver>.clean spawn code during the command.
-func (c *filterCache) drivers(ctx context.Context, dir string) ([]string, error) {
-	c.mu.Lock()
-	if e, ok := c.byDir[dir]; ok && len(e.drivers) > 0 && c.nowFunc().Sub(e.at) < c.ttl {
-		d := e.drivers
-		c.mu.Unlock()
-		return d, nil
-	}
-	c.mu.Unlock()
-
+//
+// There is deliberately no cache. Driver lists are served only to the
+// next git command's blanking overrides, and a cached list is stale the
+// moment the repository gains a driver — macOS CI (global git-lfs
+// config making enumeration non-empty) caught exactly this: a benign
+// seed commit cached ["lfs"], and the hostile add a second later was
+// blanked for lfs only. One uncached `git config --includes --list`
+// per filter-capable command is the cost of correctness.
+func drivers(ctx context.Context, dir string) ([]string, error) {
 	cmd := exec.CommandContext(ctx, "git", "config", "--includes", "--list")
 	cmd.Dir = dir
 	cmd.Env = buildEnv(KindLocal)
 	var out bytes.Buffer
 	cmd.Stdout = &out
-	var drivers []string
+	var ds []string
 	if err := cmd.Run(); err != nil {
 		slog.Warn("gitenv: filter driver enumeration failed; filter-capable git invocations will be refused",
 			"dir", dir, "error", err)
@@ -381,28 +358,25 @@ func (c *filterCache) drivers(ctx context.Context, dir string) ([]string, error)
 		if len(segs) != 3 {
 			continue
 		}
-			switch segs[2] {
-			case "clean", "smudge", "process", "textconv":
-				if !contains(drivers, segs[1]) {
-					drivers = append(drivers, segs[1])
-				}
+		switch segs[2] {
+		case "clean", "smudge", "process", "textconv":
+			if !contains(ds, segs[1]) {
+				ds = append(ds, segs[1])
 			}
+		}
 	}
 	// Contradiction check: a root .gitattributes that defines a filter
 	// cannot coexist with an empty enumeration. Some platform gits have
 	// been observed to report an empty config listing where the
 	// repository clearly carries filter definitions; fail closed rather
 	// than run the command blind.
-	if len(drivers) == 0 && attributesDefineFilter(dir) {
+	if len(ds) == 0 && attributesDefineFilter(dir) {
 		err := fmt.Errorf("config listing returned no filter drivers but .gitattributes defines one")
 		slog.Warn("gitenv: filter driver enumeration contradicted by .gitattributes; refusing",
 			"dir", dir)
 		return nil, err
 	}
-	c.mu.Lock()
-	c.byDir[dir] = filterEntry{drivers: drivers, at: c.nowFunc()}
-	c.mu.Unlock()
-	return drivers, nil
+	return ds, nil
 }
 
 // attributesDefineFilter reports whether the repository's root
@@ -457,7 +431,7 @@ func Run(ctx context.Context, dir string, timeout time.Duration, maxOutput int, 
 	var filterOverrides [][2]string
 	switch args[0] {
 	case "add", "commit", "diff", "log", "show", "checkout", "status":
-		drivers, derr := filters.drivers(ctx, dir)
+		drivers, derr := drivers(ctx, dir)
 		if derr != nil {
 			return "", 0, fmt.Errorf("gitenv: refusing %s: filter driver enumeration failed: %w", args[0], derr)
 		}
