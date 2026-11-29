@@ -1,0 +1,497 @@
+// Package gitenv provides a single neutralization policy for every git
+// invocation in Phosphor — mediated tool calls, ambient probes, and
+// background scans. Hostile repository config (GitSpawn-class keys and
+// arbitrary filter drivers) can execute arbitrary shell code during
+// otherwise-innocent commands; the environment overrides returned here
+// take precedence over all config layers, including includes and
+// worktree config.
+package gitenv
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Kind selects how credential-handling keys are neutralized.
+type Kind int
+
+const (
+	// KindLocal covers subcommands that cannot legitimately contact a
+	// remote. Repo-local credential.helper values are blanked so a
+	// hostile .git/config cannot register a helper program.
+	KindLocal Kind = iota
+	// KindNetwork covers subcommands that may reach the network
+	// (fetch/pull/push/ls-remote). Blanking credential.helper would
+	// break legitimate host authentication (gh auth, Keychain, GCM), so
+	// the host's configured helper chain is pinned instead: an
+	// empty-value override resets the helper chain from repo config
+	// while the pinned value restores the host helper at higher
+	// precedence.
+	KindNetwork
+)
+
+// envDrop strips host environment variables that could repoint git at
+// another repository or inject executable commands, so repo pinning and
+// neutralization cannot be overridden from the ambient environment.
+var envDrop = map[string]bool{
+	"GIT_DIR": true, "GIT_WORK_TREE": true, "GIT_COMMON_DIR": true,
+	"GIT_SSH_COMMAND": true, "GIT_SSH": true,
+	"GIT_CONFIG": true, "GIT_CONFIG_GLOBAL": true,
+	"GIT_CONFIG_SYSTEM": true, "GIT_INDEX_FILE": true,
+	"GIT_OBJECT_DIRECTORY": true, "GIT_ALTERNATE_OBJECT_DIRECTORIES": true,
+	"GIT_NAMESPACE": true,
+	// Credential helpers may invoke a hostile ambient askpass program
+	// during network operations; GIT_TERMINAL_PROMPT=0 alone does not
+	// neutralize it.
+	"GIT_ASKPASS": true, "SSH_ASKPASS": true,
+	// Push options and SSH opts can smuggle additional configuration
+	// or exec targets into network operations.
+	"GIT_PUSH_OPTION_COUNT": true, "GIT_SSH_OPTS": true,
+}
+
+// envDropPrefixes strips whole families of environment variables
+// (additional GIT_CONFIG_* injection channels, attribute files). The
+// GIT_ATTR prefix covers the bare GIT_ATTR variable and the GIT_ATTR_*
+// family; GIT_ATTR_NOSYSTEM is re-added explicitly by the builders.
+var envDropPrefixes = []string{
+	"GIT_CONFIG_", "GIT_ATTR",
+}
+
+// falseProgram returns a command that reliably fails, used to
+// neutralize gpg.program when the host has not configured one.
+func falseProgram() (string, string) {
+	if p, err := exec.LookPath("false"); err == nil && p != "" {
+		return p, ""
+	}
+	// Windows Git for Windows ships /usr/bin/false.exe alongside git.
+	if runtimeIsWindows() {
+		return "/usr/bin/false", ""
+	}
+	// POSIX fallback: /bin/true invoked with a failing argument.
+	return "/bin/true", "0"
+}
+
+func runtimeIsWindows() bool {
+	return os.PathSeparator == '\\' && os.PathListSeparator == ';'
+}
+
+// hostDefaults captures the host user's global git settings that must
+// survive neutralization (identity, signing intent, credential helpers).
+// It is probed once per process; the probe itself runs with the
+// neutralization env applied so repo-local config cannot influence it.
+type hostDefaults struct {
+	once       sync.Once
+	sshCmd     string
+	gpgProg    string
+	gpgArgs    string
+	signCommit string
+	signTag    string
+	credHelper string
+}
+
+var host hostDefaults
+
+func (h *hostDefaults) probe() {
+	h.once.Do(func() {
+		if p, err := exec.LookPath("ssh"); err == nil && p != "" {
+			h.sshCmd = p
+		} else {
+			h.sshCmd = "ssh"
+		}
+		h.gpgProg, h.gpgArgs = falseProgram()
+		h.signCommit, h.signTag = "false", "false"
+		if v, ok := hostConfigValue("gpg.program"); ok && v != "" {
+			h.gpgProg, h.gpgArgs = v, ""
+		}
+		if v, ok := hostConfigValue("commit.gpgsign"); ok && (v == "true" || v == "1") {
+			h.signCommit = "true"
+		}
+		if v, ok := hostConfigValue("tag.gpgsign"); ok && (v == "true" || v == "1") {
+			h.signTag = "true"
+		}
+		if v, ok := hostConfigValue("credential.helper"); ok && v != "" {
+			h.credHelper = v
+		}
+	})
+}
+
+// hostConfigValue reads one config value from the host user's global
+// config (--global scope; system config excluded via GIT_CONFIG_NOSYSTEM)
+// with a minimal sanitized environment, so probing cannot itself be
+// hijacked by repo-local config from the current directory. It
+// deliberately does not run the hostDefaults probe (buildEnv) — that
+// would re-enter the same sync.Once.
+func hostConfigValue(key string) (string, bool) {
+	cmd := exec.Command("git", "config", "--global", "--get", key)
+	cmd.Env = probeEnv()
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := cmd.Run(); err != nil {
+		return "", false
+	}
+	v := strings.TrimSpace(out.String())
+	if v == "" {
+		return "", false
+	}
+	return v, true
+}
+
+// probeEnv is the environment for host-default probing: sanitized
+// variables, no system config, and pager suppression, but no
+// hostDefaults-dependent overrides (they are being probed right now).
+func probeEnv() []string {
+	env := make([]string, 0, len(os.Environ())+2)
+	for _, kv := range os.Environ() {
+		key, _, _ := strings.Cut(kv, "=")
+		if envDrop[key] {
+			continue
+		}
+		drop := false
+		for _, p := range envDropPrefixes {
+			if strings.HasPrefix(key, p) {
+				drop = true
+				break
+			}
+		}
+		if drop {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, "GIT_CONFIG_NOSYSTEM=1", "GIT_PAGER=cat")
+}
+
+// buildEnv assembles the neutralized environment. Overrides applied via
+// GIT_CONFIG_* take precedence over every config layer, including
+// repository config, includes, and worktree config. extra carries
+// per-invocation overrides (e.g. blanked filter drivers).
+func buildEnv(kind Kind, extra ...[2]string) []string {
+	host.probe()
+	overrides := [][2]string{
+		{"core.hooksPath", os.DevNull},
+		{"core.fsmonitor", "false"},
+		{"safe.bareRepository", "explicit"},
+		{"core.sshCommand", host.sshCmd},
+		// ext:: remote helpers and the ext transport protocol allow
+		// repo config to spawn arbitrary commands.
+		{"protocol.ext.allow", "never"},
+		// GPG programs execute on commit/tag when signing is on;
+		// neutralize unless the host explicitly configured signing.
+		{"gpg.program", host.gpgProg},
+		{"commit.gpgsign", host.signCommit},
+		{"tag.gpgsign", host.signTag},
+	}
+	switch kind {
+	case KindLocal:
+		// Local subcommands cannot legitimately contact a remote, so
+		// blanking the helper chain blocks repo-configured helpers
+		// outright.
+		overrides = append(overrides, [2]string{"credential.helper", ""})
+	case KindNetwork:
+		// Blanking credential.helper on network operations would break
+		// legitimate host authentication (gh auth, Keychain, GCM), so
+		// the host's helper chain is pinned instead: an empty value
+		// first resets the chain (dropping repo-local definitions),
+		// then the host helper is restored at higher precedence.
+		overrides = append(overrides, [2]string{"credential.helper", ""})
+		if host.credHelper != "" {
+			overrides = append(overrides, [2]string{"credential.helper", host.credHelper})
+		}
+	}
+	overrides = append(overrides, extra...)
+	env := make([]string, 0, len(os.Environ())+2*len(overrides)+8)
+	for _, kv := range os.Environ() {
+		key, _, _ := strings.Cut(kv, "=")
+		if envDrop[key] {
+			continue
+		}
+		drop := false
+		for _, p := range envDropPrefixes {
+			if strings.HasPrefix(key, p) {
+				drop = true
+				break
+			}
+		}
+		if drop {
+			continue
+		}
+		env = append(env, kv)
+	}
+	env = append(env,
+		fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(overrides)),
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_ATTR_NOSYSTEM=1",
+	)
+	for i, o := range overrides {
+		env = append(env,
+			fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, o[0]),
+			fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, o[1]),
+		)
+	}
+	env = append(env,
+		"GIT_PAGER=cat",
+		"GIT_EDITOR=false",
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_MERGE_AUTOEDIT=no",
+	)
+	return env
+}
+
+// Env returns the neutralized environment for a git invocation of the
+// given kind.
+func Env(kind Kind) []string {
+	return buildEnv(kind)
+}
+
+// CredentialNeutralized reports whether credential.helper is neutralized
+// for this kind (used by tests and callers that need to reason about it).
+func CredentialNeutralized(kind Kind) bool {
+	return kind == KindLocal
+}
+
+// --- run helpers -----------------------------------------------------
+
+// noPager is prepended to every invocation: it covers core.pager and
+// every pager.<cmd> sink in one shot.
+const noPager = "--no-pager"
+
+// diffFlagsFor returns the display-filter flags that must be forced on
+// diff/log/show. diff and show accept --no-ext-diff and --no-textconv;
+// git log gained them in v2.52, so older gits would fail closed on
+// unknown options — gate them on the host git version.
+func diffFlagsFor(sub string) []string {
+	switch sub {
+	case "diff", "show":
+		return []string{"--no-ext-diff", "--no-textconv"}
+	case "log":
+		if supportsNoTextconv() {
+			return []string{"--no-ext-diff", "--no-textconv"}
+		}
+		return nil
+	}
+	return nil
+}
+
+var (
+	textconvOnce sync.Once
+	textconvOK   bool
+)
+
+// supportsNoTextconv reports whether the host git accepts
+// --no-ext-diff/--no-textconv on log (v2.52+). Textconv drivers are
+// additionally neutralized via empty-value overrides, which genuinely
+// unset them.
+func supportsNoTextconv() bool {
+	textconvOnce.Do(func() {
+		cmd := exec.Command("git", "version")
+		cmd.Env = probeEnv()
+		var out bytes.Buffer
+		cmd.Stdout = &out
+		if err := cmd.Run(); err != nil {
+			return
+		}
+		textconvOK = versionAtLeast(out.String(), 2, 52)
+	})
+	return textconvOK
+}
+
+func versionAtLeast(v string, major, minor int) bool {
+	i := strings.IndexByte(v, ' ')
+	if i >= 0 {
+		v = v[i+1:]
+	}
+	parts := strings.Split(strings.TrimSpace(v), ".")
+	if len(parts) < 2 {
+		return false
+	}
+	var a, b int
+	if _, err := fmt.Sscanf(parts[0], "%d", &a); err != nil {
+		return false
+	}
+	// Patch components can carry suffixes (e.g. "52.1"); Sscanf stops
+	// at the dot and parses the leading number.
+	if _, err := fmt.Sscanf(parts[1], "%d", &b); err != nil {
+		return false
+	}
+	return a > major || (a == major && b >= minor)
+}
+
+// filterCache is a micro-cache for filter driver enumeration. Security
+// takes precedence over performance here: results are only reused
+// within a tiny TTL and only when the repository actually defines
+// drivers, so a hostile driver added after a benign call is picked up
+// immediately rather than served from a stale 'clean' cache entry.
+type filterCache struct {
+	mu      sync.Mutex
+	byDir   map[string]filterEntry
+	ttl     time.Duration
+	nowFunc func() time.Time
+}
+
+type filterEntry struct {
+	drivers []string
+	at      time.Time
+}
+
+var filters = &filterCache{
+	byDir:   make(map[string]filterEntry),
+	ttl:     2 * time.Second,
+	nowFunc: time.Now,
+}
+
+// drivers enumerates the repository's effective filter drivers,
+// including definitions reached via include.path/includeIf/config.worktree.
+func (c *filterCache) drivers(ctx context.Context, dir string) []string {
+	c.mu.Lock()
+	if e, ok := c.byDir[dir]; ok && len(e.drivers) > 0 && c.nowFunc().Sub(e.at) < c.ttl {
+		d := e.drivers
+		c.mu.Unlock()
+		return d
+	}
+	c.mu.Unlock()
+
+	cmd := exec.CommandContext(ctx, "git", "config", "--includes", "--list")
+	cmd.Dir = dir
+	cmd.Env = buildEnv(KindLocal)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	var drivers []string
+	if err := cmd.Run(); err == nil {
+		for _, line := range strings.Split(out.String(), "\n") {
+			key, _, _ := strings.Cut(line, "=")
+			if !strings.HasPrefix(key, "filter.") {
+				continue
+			}
+			segs := strings.Split(key, ".")
+			if len(segs) != 3 {
+				continue
+			}
+			switch segs[2] {
+			case "clean", "smudge", "process":
+				if !contains(drivers, segs[1]) {
+					drivers = append(drivers, segs[1])
+				}
+			}
+		}
+	} else if os.Getenv("PHOSPHOR_GITENV_DEBUG") != "" {
+		fmt.Fprintf(os.Stderr, "GITENV enum failed: %v\n", err)
+	}
+	c.mu.Lock()
+	c.byDir[dir] = filterEntry{drivers: drivers, at: c.nowFunc()}
+	c.mu.Unlock()
+	return drivers
+}
+
+func contains(xs []string, s string) bool {
+	for _, x := range xs {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// Run executes git host-side with the neutralized environment. The
+// command must be a validated, argv-style invocation (no shell).
+// Display-filter sinks (external diff, textconv) are force-disabled on
+// diff/log/show, and repo-defined clean/smudge/process filter drivers
+// are blanked via environment overrides so .gitattributes cannot spawn
+// code or rewrite content on add/commit/diff/log/show/checkout/status.
+// maxOutput caps captured bytes per stream; 0 means unbounded.
+func Run(ctx context.Context, dir string, timeout time.Duration, maxOutput int, args ...string) (string, int, error) {
+	if len(args) == 0 {
+		return "", 0, fmt.Errorf("gitenv: no git subcommand")
+	}
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	kind := KindLocal
+	switch args[0] {
+	case "fetch", "pull", "push", "ls-remote":
+		kind = KindNetwork
+	}
+	// Display-filter flags go directly after the subcommand: anything
+	// appended after a `--` pathspec separator would be parsed as a
+	// path, not a flag.
+	argv := make([]string, 0, len(args)+3)
+	argv = append(argv, noPager, args[0])
+	argv = append(argv, diffFlagsFor(args[0])...)
+	argv = append(argv, args[1:]...)
+
+	// Pre-compute filter overrides when the subcommand can execute or
+	// apply display/apply filters. textconv is included because an
+	// empty-value override genuinely unsets it and older gits lack the
+	// --no-textconv flag on log.
+	var filterOverrides [][2]string
+	switch args[0] {
+	case "add", "commit", "diff", "log", "show", "checkout", "status":
+		for _, d := range filters.drivers(ctx, dir) {
+			for _, stage := range []string{"clean", "smudge", "process", "textconv"} {
+				filterOverrides = append(filterOverrides,
+					[2]string{"filter." + d + "." + stage, ""})
+			}
+		}
+	}
+
+	cmd := exec.CommandContext(ctx, "git", argv...)
+	cmd.Dir = dir
+	cmd.Env = buildEnv(kind, filterOverrides...)
+	var stdout, stderr cappedBuffer
+	if maxOutput > 0 {
+		stdout.Limit = maxOutput
+		stderr.Limit = maxOutput
+	}
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if stdout.Overflow || stderr.Overflow {
+		return "", 0, fmt.Errorf("git %s produced output exceeding %d bytes; refusing to buffer", args[0], maxOutput)
+	}
+	out := stdout.Buf.String()
+	if stderr.Buf.Len() > 0 {
+		if out != "" {
+			out += "\n"
+		}
+		out += stderr.Buf.String()
+	}
+	code := 0
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		} else {
+			return out, code, err
+		}
+	}
+	return out, code, nil
+}
+
+// cappedBuffer accumulates writes up to Limit bytes and records whether
+// the limit was exceeded. It never retains data past the limit.
+type cappedBuffer struct {
+	Buf      bytes.Buffer
+	Limit    int
+	Overflow bool
+}
+
+func (w *cappedBuffer) Write(p []byte) (int, error) {
+	if w.Overflow {
+		return len(p), nil
+	}
+	if w.Limit > 0 && w.Buf.Len()+len(p) > w.Limit {
+		room := w.Limit - w.Buf.Len()
+		if room > 0 {
+			w.Buf.Write(p[:room])
+		}
+		w.Overflow = true
+		return len(p), nil
+	}
+	return w.Buf.Write(p)
+}

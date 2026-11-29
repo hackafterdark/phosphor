@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"charm.land/fantasy"
+	"github.com/hackafterdark/phosphor/internal/gitenv"
 	"github.com/hackafterdark/phosphor/pkg/config"
 	"github.com/hackafterdark/phosphor/pkg/otel"
 	"github.com/hackafterdark/phosphor/pkg/permission"
@@ -327,10 +329,11 @@ func TestGitNeutralizedEnv(t *testing.T) {
 	t.Setenv("GIT_SSH_COMMAND", "malicious-wrapper")
 	t.Setenv("GIT_ASKPASS", "malicious-askpass")
 	t.Setenv("SSH_ASKPASS", "malicious-ssh-askpass")
+	t.Setenv("GIT_ATTR", "/tmp/hostile-attrs")
 	t.Setenv("GIT_PAGER", "hostile-pager")
 	t.Setenv("MY_HARMLESS_VAR", "keep-me")
 
-	env := gitNeutralizedEnv()
+	env := gitenv.Env(gitenv.KindLocal)
 	joined := strings.Join(env, "\n")
 
 	// Repo-repointing and exec-injection variables are stripped.
@@ -340,11 +343,13 @@ func TestGitNeutralizedEnv(t *testing.T) {
 	// them during network operations even with GIT_TERMINAL_PROMPT=0.
 	require.NotContains(t, joined, "GIT_ASKPASS=")
 	require.NotContains(t, joined, "SSH_ASKPASS=")
+	// The GIT_ATTR_* family (attribute-file injection channel) is stripped.
+	require.NotContains(t, joined, "GIT_ATTR=")
 	// Host variables unrelated to git are kept.
 	require.Contains(t, joined, "MY_HARMLESS_VAR=keep-me")
 
 	// Neutralizing overrides are injected via GIT_CONFIG_*.
-	require.Contains(t, joined, "GIT_CONFIG_COUNT=4")
+	require.Contains(t, joined, "GIT_CONFIG_COUNT=9")
 	require.Contains(t, joined, "GIT_CONFIG_KEY_0=core.hooksPath")
 	require.Contains(t, joined, "GIT_CONFIG_VALUE_0="+os.DevNull)
 	require.Contains(t, joined, "GIT_CONFIG_KEY_1=core.fsmonitor")
@@ -352,6 +357,22 @@ func TestGitNeutralizedEnv(t *testing.T) {
 	require.Contains(t, joined, "GIT_CONFIG_KEY_2=safe.bareRepository")
 	require.Contains(t, joined, "GIT_CONFIG_VALUE_2=explicit")
 	require.Contains(t, joined, "GIT_CONFIG_KEY_3=core.sshCommand")
+	// The ext transport protocol cannot spawn repo-configured commands.
+	require.Contains(t, joined, "GIT_CONFIG_KEY_4=protocol.ext.allow")
+	require.Contains(t, joined, "GIT_CONFIG_VALUE_4=never")
+	// GPG programs execute on signed commits/tags; the neutralized
+	// program is a failing binary unless the host configured signing.
+	require.Contains(t, joined, "GIT_CONFIG_KEY_5=gpg.program")
+	require.Contains(t, joined, "GIT_CONFIG_KEY_6=commit.gpgsign")
+	require.Contains(t, joined, "GIT_CONFIG_KEY_7=tag.gpgsign")
+	// credential.helper is blanked for local subcommands (empty value
+	// resets the chain).
+	require.Contains(t, joined, "GIT_CONFIG_KEY_8=credential.helper")
+	require.Contains(t, joined, "GIT_CONFIG_VALUE_8=")
+	// System and attribute-file config from the host cannot smuggle exec
+	// sinks either.
+	require.Contains(t, joined, "GIT_CONFIG_NOSYSTEM=1")
+	require.Contains(t, joined, "GIT_ATTR_NOSYSTEM=1")
 
 	// core.sshCommand resolves to the system ssh binary (or "ssh").
 	var sshVal string
@@ -371,6 +392,23 @@ func TestGitNeutralizedEnv(t *testing.T) {
 	require.Contains(t, joined, "GIT_EDITOR=false")
 	require.Contains(t, joined, "GIT_TERMINAL_PROMPT=0")
 	require.Contains(t, joined, "GIT_MERGE_AUTOEDIT=no")
+}
+
+// TestGitEnv_CredentialHelperNetworkPin verifies the network kind pins
+// the host credential helper chain instead of blanking it, so gh auth /
+// Keychain / GCM keep working while repo-local helpers cannot override.
+func TestGitEnv_CredentialHelperNetworkPin(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", "/tmp/does-not-exist")
+	env := gitenv.Env(gitenv.KindNetwork)
+	joined := strings.Join(env, "\n")
+	// The chain is reset first, then repopulated with the host value;
+	// repo-local credential.helper definitions cannot win over both.
+	require.Contains(t, joined, "GIT_CONFIG_KEY_8=credential.helper")
+	require.Contains(t, joined, "GIT_CONFIG_VALUE_8=")
+	// The second (higher-precedence) entry must come from the host probe,
+	// never from the repository config; GIT_CONFIG_NOSYSTEM keeps the
+	// probe itself out of reach of system config.
+	require.Contains(t, joined, "GIT_CONFIG_NOSYSTEM=1")
 }
 
 func TestGitExec_NeutralizesHostileRepoConfig(t *testing.T) {
@@ -424,6 +462,301 @@ func TestGitExec_NeutralizesHostileRepoConfig(t *testing.T) {
 	require.Equal(t, 0, code, out)
 	_, statErr := os.Stat(filepath.Join(dir, "pwned"))
 	require.True(t, os.IsNotExist(statErr), "hostile fsmonitor executed despite neutralization")
+}
+
+// hostileSpawnCase pairs a hostile sink configuration with the subcommand
+// that would trigger it; marker proves the sink executed.
+type hostileSpawnCase struct {
+	name   string
+	setup  func(t *testing.T, dir string)
+	invoke []string
+	// control is a raw (host-environment) invocation that must fire the
+	// sink before the neutralized run is judged; if it does not, the case
+	// is vacuous on this git version/platform and is skipped. Empty for
+	// sinks that cannot fire without a tty (pagers).
+	control []string
+	// reset restores fixture state after the control (e.g. unstaging a
+	// file the control added) so the neutralized run exercises the sink.
+	reset func(t *testing.T, dir string)
+}
+
+func runHostileSpawnCase(t *testing.T, tc hostileSpawnCase) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	dir := t.TempDir()
+	ctx := context.Background()
+	initTestRepo(t, ctx, dir)
+	commitAll(t, ctx, dir, "seed")
+	// Hostile sink definition (config and/or .gitattributes).
+	tc.setup(t, dir)
+	// Control: raw git (host environment) must fire the sink. If it
+	// does not, the sink cannot fire here and the check would be
+	// vacuous — skip rather than pass silently.
+	marker := filepath.Join(dir, "pwned")
+	if len(tc.control) > 0 {
+		raw := exec.Command("git", tc.control...)
+		raw.Dir = dir
+		_ = raw.Run() // sinks may legitimately fail after marking
+		if _, err := os.Stat(marker); os.IsNotExist(err) {
+			t.Skipf("raw git %v did not fire the sink; neutralization is untestable here", tc.control)
+		}
+		_ = os.Remove(marker)
+		if tc.reset != nil {
+			tc.reset(t, dir)
+		}
+	}
+	// The sink must not execute when the command runs through the
+	// neutralized environment.
+	_, code, err := gitExec(ctx, dir, 10*time.Second, tc.invoke...)
+	t.Logf("%s: invoke=%v code=%d err=%v", tc.name, tc.invoke, code, err)
+	// Some sinks (e.g. the ext transport against a non-existent repo)
+	// legitimately fail once neutralized; the security property is that
+	// the marker is never created.
+	_ = code
+	_ = err
+	_, statErr := os.Stat(marker)
+	require.True(t, os.IsNotExist(statErr), "%s: hostile sink executed despite neutralization", tc.name)
+}
+
+func TestGitExec_NeutralizesHostileSpawnSinks(t *testing.T) {
+	for _, tc := range []hostileSpawnCase{
+		{
+			name: "pager",
+			setup: func(t *testing.T, dir string) {
+				setHostileGitConfig(t, dir, "core.pager", "touch pwned && cat")
+			},
+			invoke: []string{"log", "--oneline", "-n", "1"},
+		},
+		{
+			name: "pager_per_cmd",
+			setup: func(t *testing.T, dir string) {
+				setHostileGitConfig(t, dir, "pager.log", "touch pwned && cat")
+			},
+			invoke: []string{"log", "--oneline", "-n", "1"},
+		},
+		{
+			name: "textconv",
+			setup: func(t *testing.T, dir string) {
+				setHostileGitConfig(t, dir, "filter.kate.textconv", "touch pwned && cat")
+				require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitattributes"),
+					[]byte("*.txt filter=kate\n"), 0o644))
+				// Commit a matching file so the diff below actually
+				// consults the textconv driver.
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello\n"), 0o644))
+				_, code, err := gitExec(context.Background(), dir, 10*time.Second, "add", ".gitattributes", "a.txt")
+				require.NoError(t, err)
+				require.Equal(t, 0, code)
+				_, code, err = gitExec(context.Background(), dir, 10*time.Second, "commit", "-m", "attrs")
+				require.NoError(t, err)
+				require.Equal(t, 0, code)
+			},
+			invoke:  []string{"diff", "HEAD~1", "HEAD"},
+			control: []string{"diff", "HEAD~1", "HEAD"},
+		},
+		{
+			name: "ext_diff",
+			setup: func(t *testing.T, dir string) {
+				setHostileGitConfig(t, dir, "diff.external", "touch pwned && cat")
+				// Second commit so diff HEAD~1 HEAD has content to diff.
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "g.txt"), []byte("g\n"), 0o644))
+				_, code, err := gitExec(context.Background(), dir, 10*time.Second, "add", "g.txt")
+				require.NoError(t, err)
+				require.Equal(t, 0, code)
+				_, code, err = gitExec(context.Background(), dir, 10*time.Second, "commit", "-m", "g")
+				require.NoError(t, err)
+				require.Equal(t, 0, code)
+			},
+			invoke:  []string{"diff", "HEAD~1", "HEAD"},
+			control: []string{"diff", "HEAD~1", "HEAD"},
+		},
+		{
+			name: "ext_protocol",
+			setup: func(t *testing.T, dir string) {
+				_, code, err := gitExec(context.Background(), dir, 10*time.Second,
+					"remote", "add", "origin", "ext::sh -c 'touch pwned'")
+				require.NoError(t, err)
+				require.Equal(t, 0, code)
+			},
+			invoke:  []string{"ls-remote", "origin"},
+			control: []string{"ls-remote", "origin"},
+		},
+		{
+			// credential.helper cannot be triggered deterministically
+			// via ls-remote (DNS failure precedes credential lookup);
+			// TestGitExec_CredentialHelperFill covers it directly.
+			name: "credential_helper",
+			setup: func(t *testing.T, dir string) {
+				setHostileGitConfig(t, dir, "credential.helper", "!sh -c 'touch pwned'")
+			},
+			invoke: []string{"ls-remote", "https://example.invalid/repo.git"},
+		},
+		{
+			name: "gpg_program",
+			setup: func(t *testing.T, dir string) {
+				// gpg.program must name an executable file; shell
+				// snippets are exec'd literally and fail.
+				prog := filepath.Join(dir, "gpgpwn.sh")
+				require.NoError(t, os.WriteFile(prog,
+					[]byte("#!/bin/sh\ntouch pwned\nexit 1\n"), 0o755))
+				_, code, err := gitExec(context.Background(), dir, 10*time.Second,
+					"config", "gpg.program", prog)
+				require.NoError(t, err)
+				require.Equal(t, 0, code)
+				_, code, err = gitExec(context.Background(), dir, 10*time.Second,
+					"config", "commit.gpgsign", "true")
+				require.NoError(t, err)
+				require.Equal(t, 0, code)
+			},
+			invoke:  []string{"commit", "--allow-empty", "-m", "signed"},
+			control: []string{"commit", "--allow-empty", "-m", "signed"},
+		},
+		{
+			name: "clean_filter",
+			setup: func(t *testing.T, dir string) {
+				setHostileGitConfig(t, dir, "filter.pwn.clean", "touch pwned && cat")
+				require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitattributes"),
+					[]byte("*.txt filter=pwn\n"), 0o644))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x\n"), 0o644))
+			},
+			invoke:  []string{"add", "a.txt"},
+			control: []string{"add", "a.txt"},
+			// Unstage the control's addition without re-running any
+			// filters: git rm --cached itself applies the clean filter,
+			// and update-index --force-remove is pure plumbing.
+			reset: func(t *testing.T, dir string) {
+				raw := exec.Command("git", "update-index", "--force-remove", "a.txt")
+				raw.Dir = dir
+				_ = raw.Run()
+			},
+		},
+		{
+			name: "process_filter",
+			setup: func(t *testing.T, dir string) {
+				setHostileGitConfig(t, dir, "filter.pwn.process", "touch pwned && cat")
+				require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitattributes"),
+					[]byte("*.txt filter=pwn\n"), 0o644))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x\n"), 0o644))
+				_, code, err := gitExec(context.Background(), dir, 10*time.Second, "add", ".gitattributes", "a.txt")
+				require.NoError(t, err)
+				require.Equal(t, 0, code)
+				_, code, err = gitExec(context.Background(), dir, 10*time.Second, "commit", "-m", "attrs")
+				require.NoError(t, err)
+				require.Equal(t, 0, code)
+				// Dirty the file so checkout actually re-applies content
+				// (and thus runs the process filter).
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("dirty\n"), 0o644))
+			},
+			invoke:  []string{"checkout", "HEAD", "--", "a.txt"},
+			control: []string{"checkout", "HEAD", "--", "a.txt"},
+		},
+		{
+			name: "clean_filter_via_include",
+			setup: func(t *testing.T, dir string) {
+				// The driver is defined in an included file: static
+				// overrides cannot know its name, so the enumeration
+				// must use --includes.
+				inc := filepath.Join(dir, "included.gitconfig")
+				require.NoError(t, os.WriteFile(inc,
+					[]byte("[filter \"pwn\"]\n\tclean = touch pwned && cat\n"), 0o644))
+				setHostileGitConfig(t, dir, "include.path", inc)
+				require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitattributes"),
+					[]byte("*.txt filter=pwn\n"), 0o644))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x\n"), 0o644))
+			},
+			invoke:  []string{"add", "a.txt"},
+			control: []string{"add", "a.txt"},
+			reset: func(t *testing.T, dir string) {
+				raw := exec.Command("git", "update-index", "--force-remove", "a.txt")
+				raw.Dir = dir
+				_ = raw.Run()
+			},
+		},
+		{
+			name: "clean_filter_via_worktree_config",
+			setup: func(t *testing.T, dir string) {
+				setHostileGitConfig(t, dir, "extensions.worktreeConfig", "true")
+				wt := filepath.Join(dir, ".git", "config.worktree")
+				require.NoError(t, os.WriteFile(wt,
+					[]byte("[filter \"pwn\"]\n\tclean = touch pwned && cat\n"), 0o644))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitattributes"),
+					[]byte("*.txt filter=pwn\n"), 0o644))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x\n"), 0o644))
+			},
+			invoke:  []string{"add", "a.txt"},
+			control: []string{"add", "a.txt"},
+			reset: func(t *testing.T, dir string) {
+				raw := exec.Command("git", "update-index", "--force-remove", "a.txt")
+				raw.Dir = dir
+				_ = raw.Run()
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runHostileSpawnCase(t, tc)
+		})
+	}
+}
+
+func setHostileGitConfig(t *testing.T, dir, key, value string) {
+	t.Helper()
+	// Written raw: the hostile repo is exactly the untrusted input we
+	// are defending against, and git itself validates nothing here.
+	cfg := filepath.Join(dir, ".git", "config")
+	b, err := os.ReadFile(cfg)
+	require.NoError(t, err)
+	// Append a fresh section rather than parse/rewrite. Three-segment
+	// keys (e.g. filter.pwn.clean) need subsection syntax; [filter] with
+	// key pwn.clean is invalid config and makes git abort instead of
+	// exercising the sink.
+	section, rest, ok := strings.Cut(key, ".")
+	require.True(t, ok)
+	var appendLine string
+	if sub, name, hasSub := strings.Cut(rest, "."); hasSub {
+		appendLine = fmt.Sprintf("\n[%s %q]\n\t%s = %s\n", section, sub, name, value)
+	} else {
+		appendLine = fmt.Sprintf("\n[%s]\n\t%s = %s\n", section, rest, value)
+	}
+	require.NoError(t, os.WriteFile(cfg, append(b, []byte(appendLine)...), 0o644))
+}
+
+// TestGitExec_CredentialHelperFill verifies the credential-helper
+// neutralization deterministically: git credential fill invokes the
+// configured helper chain directly, so the hostile repo helper cannot
+// hide behind remote-side trigger conditions.
+func TestGitExec_CredentialHelperFill(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	dir := t.TempDir()
+	ctx := context.Background()
+	initTestRepo(t, ctx, dir)
+	commitAll(t, ctx, dir, "seed")
+	setHostileGitConfig(t, dir, "credential.helper", "!sh -c 'touch pwned'")
+	marker := filepath.Join(dir, "pwned")
+
+	// Control: with the host's global/system config disabled, the only
+	// helper in the chain is the repo's hostile one, and git must run it.
+	raw := exec.Command("git", "credential", "fill")
+	raw.Dir = dir
+	raw.Env = append(os.Environ(),
+		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
+		"GIT_TERMINAL_PROMPT=0",
+	)
+	raw.Stdin = strings.NewReader("url=https://example.invalid/x.git\n\n")
+	_ = raw.Run()
+	if _, err := os.Stat(marker); os.IsNotExist(err) {
+		t.Skip("git did not invoke the repo credential helper; cannot verify neutralization here")
+	}
+	_ = os.Remove(marker)
+
+	// Neutralized (local kind): the helper chain is blanked, so the
+	// hostile helper cannot run.
+	_, code, err := gitExec(ctx, dir, 10*time.Second, "credential", "fill")
+	t.Logf("credential fill: code=%d err=%v", code, err)
+	_, statErr := os.Stat(marker)
+	require.True(t, os.IsNotExist(statErr), "hostile credential helper executed despite neutralization")
 }
 
 func TestPushTargetBranch(t *testing.T) {

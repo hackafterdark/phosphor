@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -25,6 +24,7 @@ import (
 	"github.com/hackafterdark/phosphor/internal/env"
 	"github.com/hackafterdark/phosphor/internal/filepathext"
 	"github.com/hackafterdark/phosphor/internal/fsext"
+	"github.com/hackafterdark/phosphor/internal/gitenv"
 	"github.com/hackafterdark/phosphor/internal/home"
 	"github.com/hackafterdark/phosphor/internal/jsonmerge"
 	"github.com/hackafterdark/phosphor/pkg/csync"
@@ -1320,12 +1320,16 @@ func assignIfNil[T any](ptr **T, val T) {
 }
 
 func isInsideWorktree() bool {
-	bts, err := exec.CommandContext(
+	// Ambient probe: run through the shared neutralization policy so a
+	// hostile repo cannot execute code at startup.
+	out, code, err := gitenv.Run(
 		context.Background(),
-		"git", "rev-parse",
-		"--is-inside-work-tree",
-	).CombinedOutput()
-	return err == nil && strings.TrimSpace(string(bts)) == "true"
+		".",
+		10*time.Second,
+		0,
+		"rev-parse", "--is-inside-work-tree",
+	)
+	return err == nil && code == 0 && strings.TrimSpace(out) == "true"
 }
 
 // worktreeRoot returns the absolute path of the git working tree root for
@@ -1334,16 +1338,17 @@ func isInsideWorktree() bool {
 // failure mode). Linked worktrees and submodules each report their own
 // top-level, which is what callers want when bounding lookups.
 func worktreeRoot(dir string) string {
-	cmd := exec.CommandContext(
+	out, code, err := gitenv.Run(
 		context.Background(),
-		"git", "rev-parse", "--show-toplevel",
+		dir,
+		10*time.Second,
+		0,
+		"rev-parse", "--show-toplevel",
 	)
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	if err != nil {
+	if err != nil || code != 0 {
 		return ""
 	}
-	root := strings.TrimSpace(string(out))
+	root := strings.TrimSpace(out)
 	if root == "" {
 		return ""
 	}

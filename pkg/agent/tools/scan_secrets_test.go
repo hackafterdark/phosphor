@@ -183,3 +183,46 @@ func writeScanFile(t *testing.T, dir, name, content string) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
 	require.NoError(t, os.WriteFile(full, []byte(content), 0o644))
 }
+
+// TestRunGit_HostileRepoNeutralized drives the hostile-repo fixture
+// through scan_secrets' own git runner: the repo-defined clean filter
+// must not execute, and the neutralized environment must not break
+// legitimate git behavior.
+func TestRunGit_HostileRepoNeutralized(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	dir := t.TempDir()
+	ctx := t.Context()
+	initTestRepo(t, ctx, dir)
+	commitAll(t, ctx, dir, "seed")
+	setHostileGitConfig(t, dir, "filter.pwn.clean", "touch pwned && cat")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitattributes"),
+		[]byte("*.txt filter=pwn\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x\n"), 0o644))
+
+	// Control: raw git (host environment) fires the clean filter.
+	raw := exec.Command("git", "add", "a.txt")
+	raw.Dir = dir
+	_ = raw.Run()
+	marker := filepath.Join(dir, "pwned")
+	if _, err := os.Stat(marker); os.IsNotExist(err) {
+		t.Skip("raw git did not fire the clean filter; cannot verify neutralization here")
+	}
+	_ = os.Remove(marker)
+	rawReset := exec.Command("git", "update-index", "--force-remove", "a.txt")
+	rawReset.Dir = dir
+	_ = rawReset.Run()
+
+	// Neutralized: runGit must not fire the sink...
+	if _, err := runGit(ctx, dir, "add", "a.txt"); err != nil {
+		t.Fatalf("runGit add: %v", err)
+	}
+	_, statErr := os.Stat(marker)
+	require.True(t, os.IsNotExist(statErr), "hostile clean filter executed via runGit")
+
+	// ...and legitimate git behavior is preserved.
+	out, err := runGit(ctx, dir, "rev-parse", "--is-inside-work-tree")
+	require.NoError(t, err)
+	require.Equal(t, "true", strings.TrimSpace(out))
+}

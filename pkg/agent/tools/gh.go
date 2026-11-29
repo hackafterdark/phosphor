@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"charm.land/fantasy"
+	"github.com/hackafterdark/phosphor/internal/gitenv"
 	"github.com/hackafterdark/phosphor/pkg/config"
 	"github.com/hackafterdark/phosphor/pkg/egress"
 	"github.com/hackafterdark/phosphor/pkg/otel"
@@ -110,7 +111,12 @@ var ghNumberRe = regexp.MustCompile(`^[0-9]{1,10}$`)
 // the override unambiguously selects the credential. The token value is
 // never logged.
 func ghNeutralizedEnv(ghCfg config.ToolGh) []string {
-	gitEnv := gitNeutralizedEnv()
+	// KindNetwork pins the host credential helper chain rather than
+	// blanking it: gh shells out to git for operations like
+	// `gh pr checkout`, which contact remotes and rely on host
+	// authentication (gh auth, Keychain, GCM). Repo-local helper
+	// definitions still cannot override the pinned host chain.
+	gitEnv := gitenv.Env(gitenv.KindNetwork)
 	hostile := map[string]bool{
 		"GH_PAGER": true, "GH_PROMPT_DISABLED": true, "GH_EDITOR": true,
 		"GH_BROWSER": true, "GH_SPINNER_DISABLED": true, "NO_COLOR": true,

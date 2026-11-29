@@ -1,13 +1,11 @@
 package tools
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -17,6 +15,7 @@ import (
 
 	"charm.land/fantasy"
 	"github.com/hackafterdark/phosphor/internal/filepathext"
+	"github.com/hackafterdark/phosphor/internal/gitenv"
 	"github.com/hackafterdark/phosphor/pkg/config"
 	"github.com/hackafterdark/phosphor/pkg/egress"
 	"github.com/hackafterdark/phosphor/pkg/otel"
@@ -125,7 +124,7 @@ var gitSpecs = map[string]gitSpec{
 		tier:      gitTierReadOnly,
 	},
 	"rev-parse": {
-		boolFlags: []string{"--short", "--is-inside-work-tree", "--verify", "--quiet"},
+		boolFlags: []string{"--short", "--is-inside-work-tree", "--verify", "--quiet", "--show-toplevel"},
 		kind:      gitArgRev,
 		tier:      gitTierReadOnly,
 	},
@@ -193,61 +192,6 @@ var gitSpecs = map[string]gitSpec{
 
 var gitBranchNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$`)
 
-// gitEnvDrop strips host environment variables that could repoint git at
-// another repository or inject executable commands, so repo pinning and
-// neutralization cannot be overridden from the ambient environment.
-var gitEnvDrop = map[string]bool{
-	"GIT_DIR": true, "GIT_WORK_TREE": true, "GIT_COMMON_DIR": true,
-	"GIT_SSH_COMMAND": true,
-	"GIT_SSH":         true, "GIT_CONFIG": true, "GIT_CONFIG_GLOBAL": true,
-	"GIT_CONFIG_SYSTEM": true, "GIT_INDEX_FILE": true,
-	"GIT_OBJECT_DIRECTORY": true, "GIT_ALTERNATE_OBJECT_DIRECTORIES": true,
-	"GIT_NAMESPACE": true,
-	// Credential helpers may invoke a hostile ambient askpass program
-	// during network operations; GIT_TERMINAL_PROMPT=0 alone does not
-	// neutralize it.
-	"GIT_ASKPASS": true, "SSH_ASKPASS": true,
-}
-
-// gitNeutralizedEnv returns the environment for every git invocation: the
-// host environment minus repo-repointing and exec-injection variables, plus
-// host-side neutralizing overrides applied via GIT_CONFIG_* (which take
-// precedence over config files) and pager/editor/prompt suppression.
-func gitNeutralizedEnv() []string {
-	sshPath, err := exec.LookPath("ssh")
-	if err != nil || sshPath == "" {
-		sshPath = "ssh"
-	}
-	overrides := [][2]string{
-		{"core.hooksPath", os.DevNull},
-		{"core.fsmonitor", "false"},
-		{"safe.bareRepository", "explicit"},
-		{"core.sshCommand", sshPath},
-	}
-	env := make([]string, 0, len(os.Environ())+2*len(overrides)+4)
-	for _, kv := range os.Environ() {
-		key, _, _ := strings.Cut(kv, "=")
-		if gitEnvDrop[key] || strings.HasPrefix(key, "GIT_CONFIG_") {
-			continue
-		}
-		env = append(env, kv)
-	}
-	env = append(env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(overrides)))
-	for i, o := range overrides {
-		env = append(env,
-			fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, o[0]),
-			fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, o[1]),
-		)
-	}
-	env = append(env,
-		"GIT_PAGER=cat",
-		"GIT_EDITOR=false",
-		"GIT_TERMINAL_PROMPT=0",
-		"GIT_MERGE_AUTOEDIT=no",
-	)
-	return env
-}
-
 // gitMaxOutputBytes bounds the bytes captured from a single git subprocess
 // for both stdout and stderr. Git commands run host-side and can emit
 // arbitrarily large patches (e.g. `git log -p` across a large push range);
@@ -255,58 +199,15 @@ func gitNeutralizedEnv() []string {
 // fails closed rather than buffering past the cap.
 const gitMaxOutputBytes = 8 << 20 // 8 MiB
 
-// cappedWriter accumulates writes up to limit bytes and records whether the
-// limit was exceeded. It never retains data past the limit.
-type cappedWriter struct {
-	buf      bytes.Buffer
-	limit    int
-	overflow bool
-}
-
-func (w *cappedWriter) Write(p []byte) (int, error) {
-	if w.overflow {
-		return len(p), nil
-	}
-	room := w.limit - w.buf.Len()
-	if len(p) > room {
-		if room > 0 {
-			w.buf.Write(p[:room])
-		}
-		w.overflow = true
-		return len(p), nil
-	}
-	return w.buf.Write(p)
-}
-
-// gitExec runs git host-side with the neutralized environment, pinned to
-// dir. It returns combined output and the process exit code.
+// gitExec runs git host-side with the shared neutralized environment
+// (internal/gitenv), pinned to dir. It returns combined output and the
+// process exit code.
 func gitExec(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, int, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	cmd.Env = gitNeutralizedEnv()
-	stdout := &cappedWriter{limit: gitMaxOutputBytes}
-	stderr := &cappedWriter{limit: gitMaxOutputBytes}
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	err := cmd.Run()
-	if stdout.overflow || stderr.overflow {
-		return "", 0, fmt.Errorf("git %s produced output exceeding %d bytes; refusing to buffer", args[0], gitMaxOutputBytes)
-	}
-	out := stdout.buf.String()
-	if stderr.buf.Len() > 0 {
-		if out != "" {
-			out += "\n"
-		}
-		out += stderr.buf.String()
-	}
-	code := 0
+	out, code, err := gitenv.Run(ctx, dir, timeout, gitMaxOutputBytes, args...)
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			code = exitErr.ExitCode()
-			err = nil
+			return out, exitErr.ExitCode(), nil
 		}
 	}
 	return out, code, err

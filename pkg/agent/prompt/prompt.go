@@ -14,10 +14,10 @@ import (
 	"time"
 
 	"github.com/hackafterdark/phosphor/internal/filepathext"
+	"github.com/hackafterdark/phosphor/internal/gitenv"
 	"github.com/hackafterdark/phosphor/internal/home"
 	"github.com/hackafterdark/phosphor/pkg/config"
 	"github.com/hackafterdark/phosphor/pkg/security/externalcontent"
-	"github.com/hackafterdark/phosphor/pkg/shell"
 	"github.com/hackafterdark/phosphor/pkg/skills"
 )
 
@@ -527,54 +527,62 @@ func gitGhToolsEnabled(cfg *config.Config, workingDir string) bool {
 }
 
 func getGitStatus(ctx context.Context, dir string) (string, error) {
-	sh := shell.NewShell(&shell.Options{
-		WorkingDir: dir,
-	})
-	branch, err := getGitBranch(ctx, sh)
+	// Every ambient git probe runs through the shared neutralization
+	// policy (internal/gitenv): repo-local config cannot execute code,
+	// spawn transports, or apply textconv/clean filters on our calls.
+	branch, err := getGitBranch(ctx, dir)
 	if err != nil {
 		return "", err
 	}
-	status, err := getGitStatusSummary(ctx, sh)
+	status, err := getGitStatusSummary(ctx, dir)
 	if err != nil {
 		return "", err
 	}
-	commits, err := getGitRecentCommits(ctx, sh)
+	commits, err := getGitRecentCommits(ctx, dir)
 	if err != nil {
 		return "", err
 	}
 	return branch + status + commits, nil
 }
 
-func getGitBranch(ctx context.Context, sh *shell.Shell) (string, error) {
-	out, _, err := sh.Exec(ctx, "git branch --show-current 2>/dev/null")
-	if err != nil {
+// gitProbe runs a read-only git command in dir with the neutralized
+// environment; failures degrade to an empty result, as before.
+func gitProbe(ctx context.Context, dir string, args ...string) (string, error) {
+	out, code, err := gitenv.Run(ctx, dir, 10*time.Second, 0, args...)
+	if err != nil || code != 0 {
 		return "", nil
 	}
-	out = strings.TrimSpace(out)
-	if out == "" {
-		return "", nil
+	return strings.TrimSpace(out), nil
+}
+
+func getGitBranch(ctx context.Context, dir string) (string, error) {
+	out, err := gitProbe(ctx, dir, "branch", "--show-current")
+	if err != nil || out == "" {
+		return "", err
 	}
 	return fmt.Sprintf("Current branch: %s\n", out), nil
 }
 
-func getGitStatusSummary(ctx context.Context, sh *shell.Shell) (string, error) {
-	out, _, err := sh.Exec(ctx, "git status --short 2>/dev/null | head -20")
+func getGitStatusSummary(ctx context.Context, dir string) (string, error) {
+	out, err := gitProbe(ctx, dir, "status", "--short")
 	if err != nil {
-		return "", nil
+		return "", err
 	}
-	out = strings.TrimSpace(out)
 	if out == "" {
 		return "Status: clean\n", nil
+	}
+	// Keep the old `head -20` truncation.
+	if lines := strings.Split(out, "\n"); len(lines) > 20 {
+		out = strings.Join(lines[:20], "\n")
 	}
 	return fmt.Sprintf("Status:\n%s\n", out), nil
 }
 
-func getGitRecentCommits(ctx context.Context, sh *shell.Shell) (string, error) {
-	out, _, err := sh.Exec(ctx, "git log --oneline -n 3 2>/dev/null")
+func getGitRecentCommits(ctx context.Context, dir string) (string, error) {
+	out, err := gitProbe(ctx, dir, "log", "--oneline", "-n", "3")
 	if err != nil || out == "" {
-		return "", nil
+		return "", err
 	}
-	out = strings.TrimSpace(out)
 	return fmt.Sprintf("Recent commits:\n%s\n", out), nil
 }
 
