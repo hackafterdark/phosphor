@@ -486,7 +486,35 @@ func NewBashTool(permissions permission.Service, workingDir string, bashCfg conf
 			if sessionID == "" {
 				return fantasy.ToolResponse{}, fmt.Errorf("session ID is required for executing shell command")
 			}
-			if !isSafeReadOnly {
+			// Tool-aware git/gh tiering: with the mediated git/gh tools
+			// registered, raw repo-mutating or credential-touching
+			// invocations in bash route through BypassShortcuts so YOLO
+			// mode, allowlists, and hook pre-approvals cannot grant them
+			// headless. Read-only subcommands stay on the ordinary path.
+			gated, gateReason := rawGitGhBypass(params.Command, execWorkingDir, gitTooling, ghTooling)
+			if gated {
+				span.SetAttributes(attribute.Bool("phosphor.security.raw_git_gh_gated", true))
+				p, err := permissions.BypassShortcuts(
+					ctx,
+					permission.CreatePermissionRequest{
+						SessionID:   sessionID,
+						Path:        execWorkingDir,
+						ToolCallID:  call.ID,
+						ToolName:    BashToolName,
+						Action:      "execute",
+						Description: fmt.Sprintf("Run raw %s in the shell (%s); prefer the mediated git/gh tool: %s", gateReason, gateReason, params.Command),
+						Params:      BashPermissionsParams(params),
+					},
+				)
+				if err != nil {
+					return fantasy.ToolResponse{}, err
+				}
+				if !p {
+					span.SetAttributes(attribute.Bool("phosphor.security.raw_git_gh_denied", true))
+					slog.Warn("Raw git/gh shell command denied", "reason", gateReason, "command", params.Command)
+					return NewPermissionDeniedResponse(), nil
+				}
+			} else if !isSafeReadOnly {
 				p, err := permissions.Request(
 					ctx,
 					permission.CreatePermissionRequest{

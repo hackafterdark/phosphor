@@ -97,6 +97,7 @@ func TestBashTool_CustomAutoBackgroundThreshold(t *testing.T) {
 type recordingPermissionService struct {
 	*pubsub.Broker[permission.PermissionRequest]
 	requestCount int
+	bypassCount  int
 	allow        bool
 }
 
@@ -106,7 +107,7 @@ func (m *recordingPermissionService) Request(ctx context.Context, req permission
 }
 
 func (m *recordingPermissionService) BypassShortcuts(ctx context.Context, req permission.CreatePermissionRequest) (bool, error) {
-	m.requestCount++
+	m.bypassCount++
 	return m.allow, nil
 }
 
