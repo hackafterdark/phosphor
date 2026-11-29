@@ -11,8 +11,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -347,12 +349,15 @@ var filters = &filterCache{
 
 // drivers enumerates the repository's effective filter drivers,
 // including definitions reached via include.path/includeIf/config.worktree.
-func (c *filterCache) drivers(ctx context.Context, dir string) []string {
+// A failed enumeration is reported as an error so callers can fail
+// closed: proceeding without the blanking overrides would let a hostile
+// filter.<driver>.clean spawn code during the command.
+func (c *filterCache) drivers(ctx context.Context, dir string) ([]string, error) {
 	c.mu.Lock()
 	if e, ok := c.byDir[dir]; ok && len(e.drivers) > 0 && c.nowFunc().Sub(e.at) < c.ttl {
 		d := e.drivers
 		c.mu.Unlock()
-		return d
+		return d, nil
 	}
 	c.mu.Unlock()
 
@@ -362,30 +367,52 @@ func (c *filterCache) drivers(ctx context.Context, dir string) []string {
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	var drivers []string
-	if err := cmd.Run(); err == nil {
-		for _, line := range strings.Split(out.String(), "\n") {
-			key, _, _ := strings.Cut(line, "=")
-			if !strings.HasPrefix(key, "filter.") {
-				continue
-			}
-			segs := strings.Split(key, ".")
-			if len(segs) != 3 {
-				continue
-			}
+	if err := cmd.Run(); err != nil {
+		slog.Warn("gitenv: filter driver enumeration failed; filter-capable git invocations will be refused",
+			"dir", dir, "error", err)
+		return nil, err
+	}
+	for _, line := range strings.Split(out.String(), "\n") {
+		key, _, _ := strings.Cut(line, "=")
+		if !strings.HasPrefix(key, "filter.") {
+			continue
+		}
+		segs := strings.Split(key, ".")
+		if len(segs) != 3 {
+			continue
+		}
 			switch segs[2] {
-			case "clean", "smudge", "process":
+			case "clean", "smudge", "process", "textconv":
 				if !contains(drivers, segs[1]) {
 					drivers = append(drivers, segs[1])
 				}
 			}
-		}
-	} else if os.Getenv("PHOSPHOR_GITENV_DEBUG") != "" {
-		fmt.Fprintf(os.Stderr, "GITENV enum failed: %v\n", err)
+	}
+	// Contradiction check: a root .gitattributes that defines a filter
+	// cannot coexist with an empty enumeration. Some platform gits have
+	// been observed to report an empty config listing where the
+	// repository clearly carries filter definitions; fail closed rather
+	// than run the command blind.
+	if len(drivers) == 0 && attributesDefineFilter(dir) {
+		err := fmt.Errorf("config listing returned no filter drivers but .gitattributes defines one")
+		slog.Warn("gitenv: filter driver enumeration contradicted by .gitattributes; refusing",
+			"dir", dir)
+		return nil, err
 	}
 	c.mu.Lock()
 	c.byDir[dir] = filterEntry{drivers: drivers, at: c.nowFunc()}
 	c.mu.Unlock()
-	return drivers
+	return drivers, nil
+}
+
+// attributesDefineFilter reports whether the repository's root
+// .gitattributes defines any filter attribute.
+func attributesDefineFilter(dir string) bool {
+	b, err := os.ReadFile(filepath.Join(dir, ".gitattributes"))
+	if err != nil {
+		return false
+	}
+	return bytes.Contains(b, []byte("filter="))
 }
 
 func contains(xs []string, s string) bool {
@@ -433,7 +460,11 @@ func Run(ctx context.Context, dir string, timeout time.Duration, maxOutput int, 
 	var filterOverrides [][2]string
 	switch args[0] {
 	case "add", "commit", "diff", "log", "show", "checkout", "status":
-		for _, d := range filters.drivers(ctx, dir) {
+		drivers, derr := filters.drivers(ctx, dir)
+		if derr != nil {
+			return "", 0, fmt.Errorf("gitenv: refusing %s: filter driver enumeration failed: %w", args[0], derr)
+		}
+		for _, d := range drivers {
 			for _, stage := range []string{"clean", "smudge", "process", "textconv"} {
 				filterOverrides = append(filterOverrides,
 					[2]string{"filter." + d + "." + stage, ""})

@@ -191,6 +191,11 @@ func TestValidateGhInvocation_RejectedFlags(t *testing.T) {
 	// run view with no positional and --job is the documented job-log path.
 	_, _, err = validateGhInvocation("run view", []string{"--job", "987", "--log"})
 	require.NoError(t, err)
+	// GitHub run/workflow IDs reach 11+ digits; 20+ digits are rejected.
+	_, _, err = validateGhInvocation("run view", []string{"46226643222", "--log-failed"})
+	require.NoError(t, err)
+	_, _, err = validateGhInvocation("run view", []string{"12345678901234567890"})
+	require.Error(t, err)
 }
 
 func TestValidateGhInvocation_Positionals(t *testing.T) {

@@ -125,6 +125,12 @@ func TestBashTool_RawGitGhTiering(t *testing.T) {
 			Command:     "git status",
 		})
 		require.Equal(t, 0, perms.bypassCount, "read-only git stays off the bypass path")
-		require.NotContains(t, resp.Content, "denied")
+		require.Equal(t, 0, perms.requestCount, "read-only git stays off the request path")
+		// Assert against the permission-denial sentinel, not the bare
+		// word "denied": sandboxed raw git can fail with its own
+		// platform errors (e.g. Windows cannot open /dev/null inside
+		// the AppContainer), whose text contains "denied" without
+		// involving the permission layer at all.
+		require.NotContains(t, resp.Content, "User denied permission")
 	})
 }

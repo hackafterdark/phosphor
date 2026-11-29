@@ -123,7 +123,9 @@ var ghSpecs = map[string]ghSpec{
 	},
 }
 
-var ghNumberRe = regexp.MustCompile(`^[0-9]{1,10}$`)
+// ghNumberRe matches numeric identifiers: PR/issue numbers and the
+// longer run/workflow/job IDs (which reach 11+ digits and grow).
+var ghNumberRe = regexp.MustCompile(`^[0-9]{1,19}$`)
 
 // ghNeutralizedEnv returns the environment for every gh invocation: the
 // fully neutralized git environment (gh invokes git internally, e.g. for
@@ -316,7 +318,7 @@ func validateGhInvocation(sub string, args []string) (argv []string, tier gitTie
 			return nil, 0, fmt.Errorf("%s does not accept positional arguments", sub)
 		}
 		if !ghNumberRe.MatchString(a) {
-			return nil, 0, fmt.Errorf("positional argument %q must be a numeric PR or issue number", a)
+			return nil, 0, fmt.Errorf("positional argument %q must be a numeric identifier (PR/issue/run/workflow ID)", a)
 		}
 		argv = append(argv, a)
 		seenPositional = true
