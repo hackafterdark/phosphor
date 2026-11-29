@@ -96,7 +96,7 @@ the escalated fallback for 'git clone' and 'gh api'.
 
 | Tier | Behavior | Examples |
 |------|----------|----------|
-| Read-only | No prompt | `git status`, `git log`, `gh pr view`, `gh issue view` |
+| Read-only | No prompt | `git status`, `git log`, `gh pr view`, `gh issue view`, `gh run list`, `gh run view --log-failed`, `gh workflow view`, `gh pr checks` |
 | Local | Normal permission policy; auto-approved in YOLO | `git add`, `git commit`, `git branch`, `gh pr create`, `gh pr comment` |
 | Gated | Explicit approval always (YOLO, allowlists, and hook pre-approvals cannot grant); denied in headless runs | `git push` to the default branch, pushes touching `.github/workflows/`, `git pull`, `git merge`, `git rebase`, `git reset --hard`, `git clean`, `gh pr checkout` |
 

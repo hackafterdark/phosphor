@@ -96,6 +96,31 @@ var ghSpecs = map[string]ghSpec{
 		valueFlags: []string{"--json"},
 		tier:       gitTierReadOnly,
 	},
+	"pr checks": {
+		valueFlags: []string{"--json"},
+		positional: true,
+		tier:       gitTierReadOnly,
+	},
+	"run list": {
+		valueFlags: []string{"--workflow", "--branch", "--status", "--event", "--limit", "--json"},
+		tier:       gitTierReadOnly,
+	},
+	"run view": {
+		boolFlags:  []string{"--log", "--log-failed"},
+		valueFlags: []string{"--job", "--attempt", "--json"},
+		positional: true,
+		tier:       gitTierReadOnly,
+	},
+	"workflow list": {
+		valueFlags: []string{"--limit", "--json"},
+		tier:       gitTierReadOnly,
+	},
+	"workflow view": {
+		boolFlags:  []string{"--yaml"},
+		valueFlags: []string{"--json"},
+		positional: true,
+		tier:       gitTierReadOnly,
+	},
 }
 
 var ghNumberRe = regexp.MustCompile(`^[0-9]{1,10}$`)

@@ -164,6 +164,33 @@ func TestValidateGhInvocation_RejectedFlags(t *testing.T) {
 		_, _, err := validateGhInvocation("pr checkout", args)
 		require.Error(t, err, "%v", args)
 	}
+	// CI subcommands stay read-only: no browser opening, no blocking
+	// watchers, no repo override.
+	for _, args := range [][]string{
+		{"--web"},
+		{"--repo", "evil/repo"},
+	} {
+		_, _, err := validateGhInvocation("run view", args)
+		require.Error(t, err, "%v", args)
+		_, _, err = validateGhInvocation("workflow view", args)
+		require.Error(t, err, "%v", args)
+	}
+	_, _, err := validateGhInvocation("pr checks", []string{"--watch"})
+	require.Error(t, err)
+	_, _, err = validateGhInvocation("run list", []string{"--repo", "evil/repo"})
+	require.Error(t, err)
+	// Read-only CI diagnostics work through the pinned repo.
+	_, _, err = validateGhInvocation("run view", []string{"123456", "--log-failed"})
+	require.NoError(t, err)
+	_, _, err = validateGhInvocation("run list", []string{"--status", "failure", "--limit", "10"})
+	require.NoError(t, err)
+	_, _, err = validateGhInvocation("workflow view", []string{"42", "--yaml"})
+	require.NoError(t, err)
+	_, _, err = validateGhInvocation("pr checks", []string{"7"})
+	require.NoError(t, err)
+	// run view with no positional and --job is the documented job-log path.
+	_, _, err = validateGhInvocation("run view", []string{"--job", "987", "--log"})
+	require.NoError(t, err)
 }
 
 func TestValidateGhInvocation_Positionals(t *testing.T) {
@@ -192,7 +219,8 @@ func TestValidateGhInvocation_Positionals(t *testing.T) {
 
 func TestValidateGhInvocation_Tiers(t *testing.T) {
 	t.Parallel()
-	readOnly := []string{"pr view", "pr list", "issue view", "issue list", "release view"}
+	readOnly := []string{"pr view", "pr list", "issue view", "issue list", "release view",
+		"pr checks", "run list", "run view", "workflow list", "workflow view"}
 	for _, sub := range readOnly {
 		_, tier, err := validateGhInvocation(sub, nil)
 		require.NoError(t, err, sub)

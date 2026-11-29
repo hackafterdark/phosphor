@@ -9,6 +9,11 @@ into every call; `--repo`/`-R` cannot be supplied as arguments.
 Allowed subcommands:
 
 - `pr view` (read-only; `--comments`, `--json`; optional PR number, or omit to target the current branch's PR)
+- `pr checks` (read-only; `--json`; optional PR number)
+- `run list` (read-only; `--workflow`, `--branch`, `--status`, `--event`, `--limit`, `--json`)
+- `run view` (read-only; run ID positional; `--log`, `--log-failed`, `--job`, `--attempt`, `--json`)
+- `workflow list` (read-only; `--limit`, `--json`)
+- `workflow view` (read-only; workflow ID positional; `--yaml`, `--json`)
 - `pr create` (`--title`, `--body`, `--base`, `--label`, `--draft`, `--fill`)
 - `pr comment` (`--body`, optional PR number)
 - `pr checkout` (no flags; always requires explicit approval)
@@ -18,7 +23,10 @@ Allowed subcommands:
 
 Everything else — `gh api`, `gh auth`, `gh config`, `gh alias`,
 `gh ssh-key`, `gh gpg-key`, `gh extension`, `gh codespace`, `gh repo`,
-`gh secret`, `gh run`, and `gh workflow` — is unreachable.
+`gh secret`, `gh variable` — is unreachable. In particular `gh api` can
+target any endpoint, including writes, so it is not part of the
+allowlist; use the read-only `run`/`workflow`/`pr checks` subcommands
+for CI diagnostics.
 
 Guarantees:
 
