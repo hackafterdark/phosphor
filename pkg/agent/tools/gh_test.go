@@ -299,7 +299,7 @@ func TestGhAPIEndpointAndFields(t *testing.T) {
 	require.Equal(t, "repos/{owner}/{repo}/code-scanning/alerts/42", endpoint)
 
 	require.Equal(t,
-		[]string{"-f", "dismissed_reason=false-positive", "-f", "dismissed_comment=dir is workspace-bounded; argv allowlisted"},
+		[]string{"-f", "state=dismissed", "-f", "dismissed_reason=false positive", "-f", "dismissed_comment=dir is workspace-bounded; argv allowlisted"},
 		ghAPIFields("code-scanning dismiss", []string{"42", "--reason", "false-positive", "--comment", "dir is workspace-bounded; argv allowlisted"}))
 	require.Equal(t,
 		[]string{"-f", "state=open", "-f", "per_page=50"},

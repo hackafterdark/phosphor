@@ -26,7 +26,7 @@ Allowed subcommands:
 - `issue comment` (`--body`, optional issue number)
 - `release view` (read-only; `--json`; optional tag, or omit to target the latest release)
 - `code-scanning list` (read-only; `--state`, `--per-page`; internally pinned to the workspace repository's code-scanning alerts)
-- `code-scanning dismiss` (alert ID positional; `--reason` false-positive/won't-fix/used-for-examples and `--comment` (≥20 chars) both required; follows the normal permission policy)
+- `code-scanning dismiss` (alert ID positional; `--reason` false-positive/won't-fix/used-in-tests/mitigated and `--comment` of at least 20 characters both required; follows the normal permission policy)
 
 Everything else — `gh api`, `gh auth`, `gh config`, `gh alias`,
 `gh ssh-key`, `gh gpg-key`, `gh extension`, `gh codespace`, `gh repo`,

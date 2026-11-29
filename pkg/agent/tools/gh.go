@@ -316,6 +316,15 @@ func ghAPIMethodFor(sub string) string {
 	return "GET"
 }
 
+// ghDismissalReasons maps the tool's slug-style --reason values to the
+// API's display-string reason values.
+var ghDismissalReasons = map[string]string{
+	"false-positive": "false positive",
+	"won't-fix":      "won't fix",
+	"used-in-tests":  "used in tests",
+	"mitigated":      "mitigated",
+}
+
 // ghAPIEndpoint renders the pinned endpoint for an API-backed
 // subcommand, substituting the numeric positional for {id}.
 func ghAPIEndpoint(sub, apiPath, positional string) (string, error) {
@@ -334,6 +343,7 @@ func ghAPIEndpoint(sub, apiPath, positional string) (string, error) {
 func ghAPIFields(sub string, argvTail []string) []string {
 	fieldFor := map[string]map[string]string{
 		"code-scanning dismiss": {
+			// The API reason values are display strings, not slugs.
 			"--reason":  "dismissed_reason",
 			"--comment": "dismissed_comment",
 		},
@@ -343,12 +353,21 @@ func ghAPIFields(sub string, argvTail []string) []string {
 		},
 	}[sub]
 	var fields []string
+	if sub == "code-scanning dismiss" {
+		// The update-alert endpoint requires `state` alongside the
+		// dismissal metadata; the tool only ever dismisses.
+		fields = append(fields, "-f", "state=dismissed")
+	}
 	for i := 0; i+1 < len(argvTail); i++ {
 		name, ok := fieldFor[argvTail[i]]
 		if !ok {
 			continue
 		}
-		fields = append(fields, "-f", name+"="+argvTail[i+1])
+		value := argvTail[i+1]
+		if name == "dismissed_reason" {
+			value = ghDismissalReasons[value]
+		}
+		fields = append(fields, "-f", name+"="+value)
 		i++
 	}
 	return fields
@@ -408,8 +427,8 @@ func validateGhInvocation(sub string, args []string) (argv []string, tier gitTie
 			switch argv[i] {
 			case "--reason":
 				reason = argv[i+1]
-				if reason != "false-positive" && reason != "won't-fix" && reason != "used-for-examples" {
-					return nil, 0, fmt.Errorf("--reason must be false-positive, won't-fix, or used-for-examples")
+				if _, ok := ghDismissalReasons[reason]; !ok {
+					return nil, 0, fmt.Errorf("--reason must be false-positive, won't-fix, used-in-tests, or mitigated")
 				}
 			case "--comment":
 				comment = argv[i+1]
