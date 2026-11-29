@@ -236,13 +236,19 @@ func TestValidateGhInvocation_Tiers(t *testing.T) {
 		require.NoError(t, err, sub)
 		require.Equal(t, gitTierReadOnly, tier, sub)
 	}
-	local := []string{"pr create", "pr comment", "issue comment", "code-scanning dismiss"}
+	local := []string{"pr create", "pr comment", "issue comment"}
 	for _, sub := range local {
 		_, tier, err := validateGhInvocation(sub, nil)
 		require.NoError(t, err, sub)
 		require.Equal(t, gitTierLocal, tier, sub)
 	}
-	_, tier, err := validateGhInvocation("pr checkout", nil)
+	// code-scanning dismiss validates extra arguments, so it is checked
+	// with a minimal valid invocation rather than nil args.
+	_, tier, err := validateGhInvocation("code-scanning dismiss",
+		[]string{"42", "--reason", "false-positive", "--comment", "dir is workspace-bounded; argv allowlisted"})
+	require.NoError(t, err)
+	require.Equal(t, gitTierLocal, tier)
+	_, tier, err = validateGhInvocation("pr checkout", nil)
 	require.NoError(t, err)
 	require.Equal(t, gitTierGated, tier)
 }
