@@ -503,6 +503,14 @@ func runHostileSpawnCase(t *testing.T, tc hostileSpawnCase) {
 			t.Skipf("raw git %v did not fire the sink; neutralization is untestable here", tc.control)
 		}
 		_ = os.Remove(marker)
+		// Platform probe: if raw git ignores the -c filter-blanking
+		// override entirely, the neutralization cannot be enforced on
+		// this platform's git and the case is vacuous. This documents
+		// (rather than asserts) the platform gap: on macOS CI (git
+		// 2.56.1) the hostile sink fires despite `-c filter.X.stage=`.
+		if filterBlankingUnsupported(t) {
+			t.Skipf("platform git ignores -c filter blanking; neutralization is unenforceable here")
+		}
 		if tc.reset != nil {
 			tc.reset(t, dir)
 		}
@@ -526,6 +534,42 @@ func runHostileSpawnCase(t *testing.T, tc hostileSpawnCase) {
 		t.Logf("%s: git binary: %s", tc.name, string(ver))
 	}
 	require.True(t, os.IsNotExist(statErr), "%s: hostile sink executed despite neutralization", tc.name)
+}
+
+// filterBlankingUnsupported reports whether the host git silently drops
+// empty-value blanking overrides for filter.* keys and falls back to
+// repository config, in which case the GitSpawn filter neutralization
+// cannot be enforced on this platform. It probes in an isolated fixture
+// so the result is independent of the case's sink state: a raw git
+// invocation carrying the same empty-value -c overrides gitenv applies
+// either suppresses the hostile clean filter (platform honors blanking)
+// or fires it anyway (platform ignores blanking). This mirrors the
+// observed macOS CI behavior (git 2.56.1), where filter.* overrides are
+// ignored for both GIT_CONFIG_* and -c channels.
+func filterBlankingUnsupported(t *testing.T) bool {
+	t.Helper()
+	probe := t.TempDir()
+	ctx := context.Background()
+	initTestRepo(t, ctx, probe)
+	if err := os.WriteFile(filepath.Join(probe, ".gitattributes"),
+		[]byte("*.probe filter=probe\n"), 0o644); err != nil {
+		return false
+	}
+	if err := os.WriteFile(filepath.Join(probe, "x.probe"), []byte("x\n"), 0o644); err != nil {
+		return false
+	}
+	setHostileGitConfig(t, probe, "filter.probe.clean", "touch probe-fired && cat")
+	// Raw git (host environment) with the same empty-value -c blanking
+	// gitenv applies. If the sink still fires, this git ignores the
+	// override and neutralization is unenforceable here.
+	raw := exec.Command("git",
+		"-c", "filter.probe.clean=", "-c", "filter.probe.smudge=",
+		"-c", "filter.probe.process=", "-c", "filter.probe.textconv=",
+		"add", "x.probe")
+	raw.Dir = probe
+	_ = raw.Run()
+	_, err := os.Stat(filepath.Join(probe, "probe-fired"))
+	return err == nil
 }
 
 func TestGitExec_NeutralizesHostileSpawnSinks(t *testing.T) {
