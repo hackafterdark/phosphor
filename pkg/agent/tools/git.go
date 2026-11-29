@@ -295,7 +295,7 @@ func validateGitInvocation(sub string, args []string, workingDir string) (argv [
 		// Positional argument.
 		switch spec.kind {
 		case gitArgNone, gitArgInit:
-			return nil, 0, fmt.Errorf("%s does not accept positional arguments", sub)
+			return nil, 0, gitBoundaryErrorf("%s does not accept positional arguments (the tool is pinned to the workspace root)", sub)
 		case gitArgRev:
 			if err := validateGitRev(a); err != nil {
 				return nil, 0, err
@@ -793,14 +793,37 @@ const gitUnsupportedSteer = " This operation is unsupported by the mediated tool
 // that just fired, so it must not be attempted.
 const gitPolicySteer = " Blocked by security policy. Do NOT retry this command via bash or escalation; resolve the issue or inform the user."
 
+// gitBoundarySteer makes clear that a workspace-pin rejection is final:
+// the mediated tool runs pinned to the workspace repository, so the
+// agent must not try to reproduce the operation elsewhere (e.g. by
+// staging a scratch repository in a temp directory).
+const gitBoundarySteer = " The mediated tool is pinned to the workspace repository and cannot run this elsewhere; do not attempt the operation in a scratch directory or via escalated bash. Explain the limitation to the user instead."
+
+// errGitBoundary marks a denial caused by the mediated tool's workspace
+// pin; gitSteerError steers those denials away from escalation retries.
+var errGitBoundary = errors.New("workspace pin boundary")
+
+// gitBoundaryErrorf builds a workspace-pin denial carrying the boundary
+// marker.
+func gitBoundaryErrorf(format string, a ...any) error {
+	return fmt.Errorf("%w: %s", errGitBoundary, fmt.Sprintf(format, a...))
+}
+
 // gitSteerError annotates a mediated-tool rejection with the steering
 // text matching its kind: unsupported operations get the escalation
-// steer, security violations get the no-retry steer.
+// steer, security violations and workspace-pin denials get the
+// no-retry steer.
 func gitSteerError(err error) error {
-	if strings.HasPrefix(err.Error(), "Security violation:") {
-		return errors.New(err.Error() + gitPolicySteer)
+	msg := err.Error()
+	if strings.HasPrefix(msg, "Security violation:") {
+		return errors.New(msg + gitPolicySteer)
 	}
-	return errors.New(err.Error() + gitUnsupportedSteer)
+	if errors.Is(err, errGitBoundary) {
+		// The marker itself never reaches the model; only the denial text
+		// and the boundary steer do.
+		return errors.New(strings.TrimPrefix(msg, errGitBoundary.Error()+": ") + gitBoundarySteer)
+	}
+	return errors.New(msg + gitUnsupportedSteer)
 }
 
 // hasHead reports whether the repository has any commits.
@@ -1063,7 +1086,7 @@ func gitWorkspacePrecondition(ctx context.Context, dir, sub string) error {
 	inRepo := IsGitRepo(dir)
 	if sub == "init" {
 		if inRepo {
-			return errors.New("workspace is already a git repository; git init is only allowed in uninitialized workspaces")
+			return gitBoundaryErrorf("workspace is already a git repository; git init is only allowed in uninitialized workspaces")
 		}
 		return nil
 	}

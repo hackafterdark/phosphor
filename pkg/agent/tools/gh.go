@@ -47,7 +47,7 @@ type ghSpec struct {
 	boolFlags  []string
 	valueFlags []string
 	// positional is true when the command may take a single numeric
-	// PR/issue number.
+	// identifier (PR/issue number or run/workflow/job ID).
 	positional bool
 	tier       gitTier
 }
@@ -313,9 +313,9 @@ func validateGhInvocation(sub string, args []string) (argv []string, tier gitTie
 			}
 			continue
 		}
-		// Positional argument: at most one numeric PR/issue number.
+		// Positional argument: at most one numeric identifier.
 		if !spec.positional || seenPositional {
-			return nil, 0, fmt.Errorf("%s does not accept positional arguments", sub)
+			return nil, 0, gitBoundaryErrorf("%s does not accept positional arguments", sub)
 		}
 		if !ghNumberRe.MatchString(a) {
 			return nil, 0, fmt.Errorf("positional argument %q must be a numeric identifier (PR/issue/run/workflow ID)", a)
@@ -348,7 +348,7 @@ func ghOutputForModel(out, source string, policy *Policy) string {
 // non-github.com remotes.
 func ghWorkspaceRepo(ctx context.Context, dir, pinned string, approve func(url string) (bool, error)) (repo, origin string, err error) {
 	if !IsGitRepo(dir) {
-		return "", "", errors.New("workspace is not a git repository; the gh tool is unavailable until one is initialized")
+		return "", "", gitBoundaryErrorf("workspace is not a git repository; the gh tool is unavailable until one is initialized")
 	}
 	newPin, err := pinOriginRemote(ctx, dir, pinned, approve)
 	if err != nil {

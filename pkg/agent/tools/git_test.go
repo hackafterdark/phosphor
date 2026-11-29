@@ -1188,6 +1188,37 @@ func TestGitSteerError_PolicySteer(t *testing.T) {
 	require.NotContains(t, err.Error(), "sandbox=\"escalate\"")
 }
 
+// TestGitSteerError_BoundarySteer pins that workspace-pin denials are
+// final: the steer must forbid retrying the operation elsewhere (e.g. in
+// a scratch directory) and must not suggest escalation.
+func TestGitSteerError_BoundarySteer(t *testing.T) {
+	t.Parallel()
+
+	err := gitSteerError(gitBoundaryErrorf("workspace is already a git repository; git init is only allowed in uninitialized workspaces"))
+	require.Contains(t, err.Error(), "workspace is already a git repository")
+	require.Contains(t, err.Error(), "do not attempt the operation in a scratch directory")
+	require.NotContains(t, err.Error(), "sandbox=\"escalate\"")
+	// The internal marker must not leak into the model-visible message.
+	require.NotContains(t, err.Error(), errGitBoundary.Error())
+}
+
+// TestGitToolBoundaryDenials pin that init/path/positional denials are
+// classified as workspace-pin boundaries, so the agent is steered away
+// from staging scratch repositories to escape the pin.
+func TestGitToolBoundaryDenials(t *testing.T) {
+	t.Parallel()
+
+	_, _, err := validateGitInvocation("init", []string{"."}, t.TempDir())
+	require.Error(t, err)
+	require.True(t, errors.Is(err, errGitBoundary))
+	steer := gitSteerError(err)
+	require.NotContains(t, steer.Error(), "sandbox=\"escalate\"")
+
+	_, _, err = validateGitInvocation("remote", []string{"."}, t.TempDir())
+	require.Error(t, err)
+	require.True(t, errors.Is(err, errGitBoundary))
+}
+
 // TestPinOriginRemote_MissingOriginIsPolicy pins that a missing origin is
 // surfaced as a final policy rejection (no escalation steer), so the agent
 // cannot route around the pin gate via escalated bash.
