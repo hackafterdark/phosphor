@@ -702,3 +702,43 @@ func TestValidateCommandPaths_ExpansionAware(t *testing.T) {
 		})
 	}
 }
+
+func TestConfinement_CommandWriteBlocked_InPlaceInterpreters(t *testing.T) {
+	t.Parallel()
+
+	ws := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(ws, ".git"), 0o755))
+	conf := Confinement{WorkspaceRoot: ws, ProtectGitDirs: true}
+
+	// In-place flags turn interpreters into writers; their file
+	// operands must hit the protected-path gate.
+	for _, argv := range [][]string{
+		{"sed", "-i", "s/x/y/", ".git/config"},
+		{"sed", "-i.bak", "s/x/y/", ".git/config"},
+		{"sed", "--in-place", "s/x/y/", ".git/config"},
+		{"sed", "-ni", "s/x/y/", ".git/config"},
+		{"perl", "-pi", "-e", "s/x/y/", ".git/config"},
+		{"perl", "-i.bak", "-pe", "s/x/y/", ".git/config"},
+		{"gawk", "-i", "inplace", "{print}", ".git/config"},
+	} {
+		err := conf.CommandWriteBlocked(argv, ws)
+		require.Error(t, err, "%v", argv)
+		require.Contains(t, err.Error(), "repository metadata", "%v", argv)
+	}
+
+	// The same interpreters without an in-place flag are readers;
+	// their operands must not hit the write gate.
+	for _, argv := range [][]string{
+		{"sed", "s/x/y/", ".git/config"},
+		{"sed", "-n", "s/x/y/", ".git/config"},
+		{"perl", "-e", "print", ".git/config"},
+		{"gawk", "{print}", ".git/config"},
+	} {
+		require.NoError(t, conf.CommandWriteBlocked(argv, ws), "%v", argv)
+	}
+
+	// git itself stays exempt: repository state changes through git
+	// commands are the sanctioned path.
+	require.NoError(t, conf.CommandWriteBlocked(
+		[]string{"git", "commit", "-m", "msg"}, ws))
+}

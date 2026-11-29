@@ -789,6 +789,36 @@ var fileMutatingCommands = map[string]bool{
 	"truncate": true, "shred": true, "unlink": true,
 }
 
+// inPlaceMutatingCommands are interpreters whose file operands become
+// write targets only when an in-place flag is present: `sed file` prints
+// the transformed text to stdout, while `sed -i file` rewrites the file
+// itself. The argv gate treats them as file-mutating only with the flag.
+var inPlaceMutatingCommands = map[string]bool{
+	"sed": true, "perl": true, "gawk": true,
+}
+
+// hasInPlaceFlag reports whether argv carries an in-place modification
+// flag (-i, -iSUFFIX, bundled short flags such as `perl -pi`, or
+// --in-place/--inplace). It is consulted only for interpreters listed in
+// inPlaceMutatingCommands.
+func hasInPlaceFlag(argv []string) bool {
+	for _, arg := range argv[1:] {
+		if arg == "--" {
+			return false // only file operands remain
+		}
+		switch {
+		case arg == "-i" || arg == "--in-place" || arg == "--inplace":
+			return true
+		case len(arg) > 1 && arg[0] == '-' && arg[1] != '-' &&
+			strings.ContainsRune(arg, 'i'):
+			// Bundled short flags (sed -ni, perl -pi) or an in-place
+			// suffix glued to the flag (sed -i.bak).
+			return true
+		}
+	}
+	return false
+}
+
 // CommandWriteBlocked reports whether argv names a file-mutating program
 // operating on a protected path (config files, repository metadata). It
 // closes the argv-side leak of the write fence: redirects are caught by
@@ -801,7 +831,12 @@ func (c Confinement) CommandWriteBlocked(argv []string, cwd string) error {
 	}
 	name := filepath.Base(argv[0])
 	name = strings.TrimSuffix(name, ".exe")
-	if !fileMutatingCommands[strings.ToLower(name)] {
+	lower := strings.ToLower(name)
+	mutating := fileMutatingCommands[lower]
+	if !mutating && inPlaceMutatingCommands[lower] && hasInPlaceFlag(argv) {
+		mutating = true
+	}
+	if !mutating {
 		return nil
 	}
 	if cwd == "" {

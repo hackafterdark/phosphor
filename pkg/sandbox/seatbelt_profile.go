@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -119,6 +120,22 @@ func seatbeltProfile(spec Spec) string {
 	}
 	if params := seatbeltRuleParams("literal", spec.ReadWriteFiles); params != "" {
 		fmt.Fprintf(&b, "(allow file-write* %s)\n", params)
+	}
+
+	// Repository metadata stays unwritable even inside the workspace:
+	// .git/config and .git/hooks execute on the next git invocation, so
+	// arbitrary scripts (python3, perl, ...) must not be able to mutate
+	// them from within a confined child. Seatbelt deny rules win over
+	// the allows above; the sanctioned path for repository state
+	// changes is the host-mediated git tool, or an explicitly escalated
+	// (unsandboxed) command. Landlock has no equivalent: it is
+	// allowlist-only and cannot carve a deny hole into the recursive RW
+	// workspace grant (see enforce_linux.go).
+	if spec.WorkspaceRoot != "" {
+		if params := seatbeltRuleParams("subpath",
+			[]string{filepath.Join(spec.WorkspaceRoot, ".git")}); params != "" {
+			fmt.Fprintf(&b, "(deny file-write* %s)\n", params)
+		}
 	}
 	return b.String()
 }
