@@ -50,6 +50,12 @@ type ghSpec struct {
 	// identifier (PR/issue number or run/workflow/job ID).
 	positional bool
 	tier       gitTier
+	// apiPath, when set, marks the command as an API-backed operation:
+	// it runs through `gh api` with the endpoint pinned to the
+	// workspace repository via GH_REPO templating ({owner}/{repo}).
+	// apiPath may contain {id}, substituted with the numeric
+	// positional argument.
+	apiPath string
 }
 
 var ghSpecs = map[string]ghSpec{
@@ -121,6 +127,17 @@ var ghSpecs = map[string]ghSpec{
 		positional: true,
 		tier:       gitTierReadOnly,
 	},
+	"code-scanning list": {
+		valueFlags: []string{"--state", "--per-page"},
+		tier:       gitTierReadOnly,
+		apiPath:    "repos/{owner}/{repo}/code-scanning/alerts",
+	},
+	"code-scanning dismiss": {
+		valueFlags: []string{"--reason", "--comment"},
+		positional: true,
+		tier:       gitTierLocal,
+		apiPath:    "repos/{owner}/{repo}/code-scanning/alerts/{id}",
+	},
 }
 
 // ghNumberRe matches numeric identifiers: PR/issue numbers and the
@@ -147,6 +164,10 @@ func ghNeutralizedEnv(ghCfg config.ToolGh) []string {
 	hostile := map[string]bool{
 		"GH_PAGER": true, "GH_PROMPT_DISABLED": true, "GH_EDITOR": true,
 		"GH_BROWSER": true, "GH_SPINNER_DISABLED": true, "NO_COLOR": true,
+		// GH_REPO selects the repository for `gh api` endpoint
+		// templating; the tool injects the pinned repo itself, so a
+		// host value must never leak into (or redirect) an invocation.
+		"GH_REPO": true,
 	}
 	override := ""
 	if ghCfg.TokenEnv != "" {
@@ -182,18 +203,22 @@ func ghNeutralizedEnv(ghCfg config.ToolGh) []string {
 	return env
 }
 
-// ghWriteSecretGate scans the content arguments (--title/--body) of gh
-// write operations with the gitleaks ruleset and blocks the operation
-// when a credential is detected. The error names the rule and finding
-// count but never echoes the secret itself.
+// ghWriteSecretGate scans the content arguments (--title/--body, and the
+// API-backed dismissed_comment field) of gh write operations with the
+// gitleaks ruleset and blocks the operation when a credential is
+// detected. The error names the rule and finding count but never echoes
+// the secret itself.
 func ghWriteSecretGate(args []string, policy *Policy) error {
 	d, err := policy.orDefault().detector()
 	if err != nil {
 		slog.Warn("Secret detector unavailable; skipping gh write gate", "error", err)
 		return nil
 	}
+	contentFlag := map[string]bool{"--title": true, "--body": true, "--comment": true}
 	for i := 0; i+1 < len(args); i++ {
-		if args[i] != "--title" && args[i] != "--body" {
+		// --comment carries dismissal text toward GitHub on API-backed
+		// subcommands (converted to dismissed_comment before the call).
+		if !contentFlag[args[i]] {
 			continue
 		}
 		content := args[i+1]
@@ -216,13 +241,16 @@ func ghWriteSecretGate(args []string, policy *Policy) error {
 }
 
 // ghExec runs gh host-side with the neutralized environment, pinned to
-// dir. It returns combined output and the process exit code.
-func ghExec(ctx context.Context, dir string, timeout time.Duration, ghCfg config.ToolGh, args ...string) (string, int, error) {
+// dir. It returns combined output and the process exit code. extraEnv
+// entries (e.g. the GH_REPO pin for API-backed operations) are appended
+// after neutralization, so the tool's values always win.
+func ghExec(ctx context.Context, dir string, timeout time.Duration, ghCfg config.ToolGh, extraEnv []string, args ...string) (string, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "gh", args...)
 	cmd.Dir = dir
 	cmd.Env = ghNeutralizedEnv(ghCfg)
+	cmd.Env = append(cmd.Env, extraEnv...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -278,6 +306,54 @@ func normalizeRepoPath(path string) (string, error) {
 
 var ownerRepoSegmentRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
 
+// ghAPIMethodFor maps an API-backed subcommand to its HTTP method.
+// `gh api` defaults to GET; dismissals are PATCHes against the alert
+// endpoint templated to the pinned workspace repository.
+func ghAPIMethodFor(sub string) string {
+	if sub == "code-scanning dismiss" {
+		return "PATCH"
+	}
+	return "GET"
+}
+
+// ghAPIEndpoint renders the pinned endpoint for an API-backed
+// subcommand, substituting the numeric positional for {id}.
+func ghAPIEndpoint(sub, apiPath, positional string) (string, error) {
+	if !strings.Contains(apiPath, "{id}") {
+		return apiPath, nil
+	}
+	if positional == "" {
+		return "", gitBoundaryErrorf("%s requires the numeric alert ID", sub)
+	}
+	return strings.ReplaceAll(apiPath, "{id}", positional), nil
+}
+
+// ghAPIFields converts validated flag arguments of an API-backed
+// subcommand into `gh api` fields. Dismissals carry the GitHub-defined
+// dismissal fields; lists pass their filters as query parameters.
+func ghAPIFields(sub string, argvTail []string) []string {
+	fieldFor := map[string]map[string]string{
+		"code-scanning dismiss": {
+			"--reason":  "dismissed_reason",
+			"--comment": "dismissed_comment",
+		},
+		"code-scanning list": {
+			"--state":    "state",
+			"--per-page": "per_page",
+		},
+	}[sub]
+	var fields []string
+	for i := 0; i+1 < len(argvTail); i++ {
+		name, ok := fieldFor[argvTail[i]]
+		if !ok {
+			continue
+		}
+		fields = append(fields, "-f", name+"="+argvTail[i+1])
+		i++
+	}
+	return fields
+}
+
 // validateGhInvocation validates subcommand and args against the strict
 // allowlist and returns the argv tail (without the injected --repo).
 func validateGhInvocation(sub string, args []string) (argv []string, tier gitTier, err error) {
@@ -322,6 +398,42 @@ func validateGhInvocation(sub string, args []string) (argv []string, tier gitTie
 		}
 		argv = append(argv, a)
 		seenPositional = true
+	}
+	// API-backed commands carry extra semantic rules: dismissal state
+	// changes must name a valid reason and carry a substantive comment,
+	// so a dismissed alert always has an audit trail.
+	if spec.apiPath != "" {
+		var reason, comment string
+		for i := 0; i+1 < len(argv); i++ {
+			switch argv[i] {
+			case "--reason":
+				reason = argv[i+1]
+				if reason != "false-positive" && reason != "won't-fix" && reason != "used-for-examples" {
+					return nil, 0, fmt.Errorf("--reason must be false-positive, won't-fix, or used-for-examples")
+				}
+			case "--comment":
+				comment = argv[i+1]
+				if len(comment) < 20 {
+					return nil, 0, fmt.Errorf("--comment must carry a substantive dismissal reason (at least 20 characters)")
+				}
+			case "--state":
+				if argv[i+1] != "open" && argv[i+1] != "closed" && argv[i+1] != "all" {
+					return nil, 0, fmt.Errorf("--state must be open, closed, or all")
+				}
+			case "--per-page":
+				if !ghNumberRe.MatchString(argv[i+1]) {
+					return nil, 0, fmt.Errorf("--per-page must be a number")
+				}
+			}
+		}
+		if sub == "code-scanning dismiss" {
+			if reason == "" || comment == "" {
+				return nil, 0, fmt.Errorf("code-scanning dismiss requires both --reason and --comment (dismissals must carry an audit trail)")
+			}
+			if !seenPositional {
+				return nil, 0, fmt.Errorf("code-scanning dismiss requires the numeric alert ID as its positional argument")
+			}
+		}
 	}
 	return argv, spec.tier, nil
 }
@@ -436,11 +548,32 @@ func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.T
 				span.SetAttributes(attribute.String("phosphor.gh.origin_pin", newPin))
 			}
 
-			// Host-injected repo pin: gh can only address the
-			// workspace repository.
+			// API-backed subcommands run through `gh api` with the
+			// endpoint templated against the pinned repository via
+			// GH_REPO (gh api does not accept --repo). Flag values
+			// become API fields: dismissal metadata for dismissals,
+			// query parameters for lists.
+			var extraEnv []string
 			argv := append([]string{}, strings.Fields(params.Subcommand)...)
-			argv = append(argv, "--repo", repo)
-			argv = append(argv, argvTail...)
+			if spec := ghSpecs[params.Subcommand]; spec.apiPath != "" {
+				positional := ""
+				for _, a := range argvTail {
+					if !strings.HasPrefix(a, "-") {
+						positional = a
+						break
+					}
+				}
+				endpoint, err := ghAPIEndpoint(params.Subcommand, spec.apiPath, positional)
+				if err != nil {
+					return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
+				}
+				argv = []string{"api", "-X", ghAPIMethodFor(params.Subcommand), endpoint}
+				argv = append(argv, ghAPIFields(params.Subcommand, argvTail)...)
+				extraEnv = []string{"GH_REPO=" + repo}
+			} else {
+				argv = append(argv, "--repo", repo)
+				argv = append(argv, argvTail...)
+			}
 			span.SetAttributes(
 				attribute.String("phosphor.gh.subcommand", params.Subcommand),
 				attribute.String("phosphor.gh.repo", repo),
@@ -485,7 +618,7 @@ func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.T
 			if params.Subcommand == "pr checkout" {
 				timeout = 5 * time.Minute
 			}
-			out, code, err := ghExec(ctx, absWorkingDir, timeout, ghCfg, argv...)
+			out, code, err := ghExec(ctx, absWorkingDir, timeout, ghCfg, extraEnv, argv...)
 			if err != nil {
 				return fantasy.ToolResponse{}, fmt.Errorf("failed to run gh: %w", err)
 			}

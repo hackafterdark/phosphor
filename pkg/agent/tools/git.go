@@ -92,15 +92,40 @@ var gitSpecs = map[string]gitSpec{
 		tier:      gitTierReadOnly,
 	},
 	"log": {
-		boolFlags:  []string{"--oneline", "--graph", "--stat", "--name-status", "--name-only", "-p", "-u", "--decorate"},
-		valueFlags: []string{"-n", "--max-count", "--since", "--until", "--author", "--grep"},
+		boolFlags: []string{"--oneline", "--graph", "--stat", "--name-status", "--name-only", "-p", "-u", "--decorate",
+			"--no-patch", "--no-decorate"},
+		valueFlags: []string{"-n", "--max-count", "--since", "--until", "--author", "--grep", "-S", "-G"},
 		kind:       gitArgRevPath,
 		tier:       gitTierReadOnly,
 	},
 	"diff": {
-		boolFlags: []string{"--stat", "--name-status", "--name-only", "-p", "-u", "--cached", "--staged", "--word-diff", "--no-color"},
+		boolFlags: []string{"--stat", "--name-status", "--name-only", "-p", "-u", "--cached", "--staged", "--word-diff", "--no-color",
+			"--summary", "--shortstat", "--dirstat", "--find-renames", "--patch"},
+		valueFlags: []string{"-S", "-G"},
+		kind:       gitArgRevPath,
+		tier:       gitTierReadOnly,
+	},
+	"blame": {
+		boolFlags:  []string{"-l", "--porcelain"},
+		valueFlags: []string{"-L"},
+		kind:       gitArgRevPath,
+		tier:       gitTierReadOnly,
+	},
+	"ls-files": {
+		boolFlags: []string{"--cached", "--modified", "--others", "--deleted", "--unmerged", "--stage", "--error-unmatch", "--directory", "--deduplicate"},
 		kind:      gitArgRevPath,
 		tier:      gitTierReadOnly,
+	},
+	"ls-tree": {
+		boolFlags: []string{"-r", "-t", "--name-only", "--full-tree", "-l"},
+		kind:      gitArgRevPath,
+		tier:      gitTierReadOnly,
+	},
+	"shortlog": {
+		boolFlags:  []string{"-s", "-n", "-e", "--numbered", "--no-merges"},
+		valueFlags: []string{"-w"},
+		kind:       gitArgRevPath,
+		tier:       gitTierReadOnly,
 	},
 	"show": {
 		boolFlags: []string{"--stat", "--name-status", "--name-only", "--no-color"},
@@ -138,6 +163,12 @@ var gitSpecs = map[string]gitSpec{
 		valueFlags: []string{"-m", "--message"},
 		kind:       gitArgPath,
 		tier:       gitTierLocal,
+	},
+	"restore": {
+		boolFlags:  []string{"--staged", "-W", "--worktree", "--progress"},
+		valueFlags: []string{"-s", "-w", "--source"},
+		kind:       gitArgPath,
+		tier:       gitTierGated,
 	},
 	"stash": {
 		kind: gitArgStash,
@@ -191,6 +222,11 @@ var gitSpecs = map[string]gitSpec{
 }
 
 var gitBranchNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$`)
+
+// gitCountShorthandRe matches the `-<number>` count shorthand accepted by
+// `git log` (e.g. `-5` for the last five commits), a model-frequent form
+// that must not be mistaken for an unallowlisted flag.
+var gitCountShorthandRe = regexp.MustCompile(`^-[0-9]{1,6}$`)
 
 // gitMaxOutputBytes bounds the bytes captured from a single git subprocess
 // for both stdout and stderr. Git commands run host-side and can emit
@@ -278,6 +314,25 @@ func validateGitInvocation(sub string, args []string, workingDir string) (argv [
 			continue
 		}
 		if strings.HasPrefix(a, "-") && a != "-" {
+			// `--flag=value` is the same value flag in a different
+			// spelling; validate and pass it through as a single argv
+			// entry so the model's frequent form is not rejected.
+			if name, _, ok := strings.Cut(a, "="); ok && valueFlags[name] {
+				argv = append(argv, a)
+				continue
+			}
+			// `-n10` is the attached-value spelling of a short value
+			// flag; same pass-through logic, single argv entry.
+			if len(a) > 2 && valueFlags[a[:2]] {
+				argv = append(argv, a)
+				continue
+			}
+			// `git log -5` is shorthand for `-n 5`; only rev-listing
+			// commands accept it.
+			if gitCountShorthandRe.MatchString(a) && (sub == "log" || sub == "shortlog") {
+				argv = append(argv, a)
+				continue
+			}
 			switch {
 			case boolFlags[a]:
 				argv = append(argv, a)

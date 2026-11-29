@@ -6,9 +6,9 @@ on every invocation, and operations are pinned to the repository's `origin`
 remote. The agent can never target another repository, force-push, or read
 credentials directly.
 
-Allowed subcommands: status, log, diff, show, branch, remote, tag, rev-parse,
-add, commit, checkout, stash, fetch, pull, push, merge, rebase, reset, clean,
-and init.
+Allowed subcommands: status, log, diff, show, blame, ls-files, ls-tree,
+shortlog, branch, remote, tag, rev-parse, add, commit, restore, checkout,
+stash, fetch, pull, push, merge, rebase, reset, clean, and init.
 
 Greenfield workspaces: if the workspace is not yet a git repository, only
 `git init` is allowed (scoped strictly to the workspace root; `--bare`,
@@ -27,6 +27,10 @@ Argument contract:
   `{"subcommand": "status", "args": ["status"]}`.
 - For `diff` and `log`, positional arguments are revisions; to restrict the
   command to file paths, pass `--` and then the paths.
+- Value flags also accept the `--flag=value` and attached short forms
+  (`-n10` for `-n 10`), and `log`/`shortlog` accept the `-<number>` count
+  shorthand (`-5` for the last five commits). Pickaxe searches (`-S`, `-G`)
+  are allowed on `log` and `diff`.
 - `add` takes file paths only; `checkout` without `-b` takes file paths only
   after `--`. `checkout -b <branch>` creates and switches to a new branch.
 - `push`, `pull`, and `fetch` accept at most the remote name `origin` plus
@@ -38,15 +42,16 @@ Argument contract:
   exactly what the push transmits.
 
 Approval tiers:
-- Read-only commands (status, log, diff, show, branch listing, remote, tag
-  listing, rev-parse, fetch dry-run) run without a prompt.
+- Read-only commands (status, log, diff, show, blame, ls-files, ls-tree,
+  shortlog, branch listing, remote, tag listing, rev-parse, fetch dry-run)
+  run without a prompt.
 - Local commands (add, commit, branch creation, checkout -b, stash, tag,
   fetch, init) follow the normal permission policy and auto-approve in yolo
   mode.
 - High-impact commands (push to the default branch, pushes touching
-  .github/workflows/, merge, rebase, pull, reset, clean, destructive
-  checkout) always require explicit approval, even in yolo mode, and are
-  denied in headless runs.
+  .github/workflows/, merge, rebase, pull, reset, clean, restore,
+  destructive checkout) always require explicit approval, even in yolo
+  mode, and are denied in headless runs.
 
 Push approval policy (`tools.git.push_policy`, default `prompt`):
 - `prompt`: every `push` requires interactive approval; headless runs

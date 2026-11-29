@@ -14,6 +14,7 @@ import (
 func TestGhNeutralizedEnv(t *testing.T) {
 	t.Setenv("GH_PAGER", "hostile-pager")
 	t.Setenv("GIT_DIR", "/tmp/hostile")
+	t.Setenv("GH_REPO", "evil/repo")
 
 	env := ghNeutralizedEnv(config.ToolGh{})
 	joined := strings.Join(env, "\n")
@@ -46,6 +47,9 @@ func TestGhNeutralizedEnv(t *testing.T) {
 	require.Contains(t, joined, "GIT_CONFIG_VALUE_8=")
 	// Repo-repointing variables stay stripped.
 	require.NotContains(t, joined, "GIT_DIR=/tmp/hostile")
+	// GH_REPO redirects `gh api` endpoint templating; the tool injects
+	// the pinned repo itself, so the host value must never survive.
+	require.NotContains(t, joined, "GH_REPO=evil/repo")
 }
 
 func TestGhNeutralizedEnv_TokenOverride(t *testing.T) {
@@ -225,13 +229,14 @@ func TestValidateGhInvocation_Positionals(t *testing.T) {
 func TestValidateGhInvocation_Tiers(t *testing.T) {
 	t.Parallel()
 	readOnly := []string{"pr view", "pr list", "issue view", "issue list", "release view",
-		"pr checks", "run list", "run view", "workflow list", "workflow view"}
+		"pr checks", "run list", "run view", "workflow list", "workflow view",
+		"code-scanning list"}
 	for _, sub := range readOnly {
 		_, tier, err := validateGhInvocation(sub, nil)
 		require.NoError(t, err, sub)
 		require.Equal(t, gitTierReadOnly, tier, sub)
 	}
-	local := []string{"pr create", "pr comment", "issue comment"}
+	local := []string{"pr create", "pr comment", "issue comment", "code-scanning dismiss"}
 	for _, sub := range local {
 		_, tier, err := validateGhInvocation(sub, nil)
 		require.NoError(t, err, sub)
@@ -240,6 +245,59 @@ func TestValidateGhInvocation_Tiers(t *testing.T) {
 	_, tier, err := validateGhInvocation("pr checkout", nil)
 	require.NoError(t, err)
 	require.Equal(t, gitTierGated, tier)
+}
+
+func TestValidateGhInvocation_CodeScanning(t *testing.T) {
+	t.Parallel()
+	// List accepts only allowlisted query filters against the pinned
+	// repo; --repo and free-form endpoints stay unreachable.
+	_, _, err := validateGhInvocation("code-scanning list", []string{"--state", "open", "--per-page", "50"})
+	require.NoError(t, err)
+	_, _, err = validateGhInvocation("code-scanning list", []string{"--state", "bogus"})
+	require.Error(t, err)
+	_, _, err = validateGhInvocation("code-scanning list", []string{"--repo", "evil/repo"})
+	require.Error(t, err)
+	_, _, err = validateGhInvocation("code-scanning", nil)
+	require.Error(t, err)
+
+	// Dismissals must carry a valid reason and a substantive comment.
+	_, _, err = validateGhInvocation("code-scanning dismiss",
+		[]string{"42", "--reason", "false-positive", "--comment", "dir is workspace-bounded; argv allowlisted"})
+	require.NoError(t, err)
+	_, _, err = validateGhInvocation("code-scanning dismiss",
+		[]string{"42", "--reason", "not-a-reason", "--comment", "substantive reason goes here"})
+	require.Error(t, err)
+	_, _, err = validateGhInvocation("code-scanning dismiss",
+		[]string{"42", "--reason", "false-positive", "--comment", "too short"})
+	require.Error(t, err)
+	_, _, err = validateGhInvocation("code-scanning dismiss", []string{"42", "--reason", "false-positive"})
+	require.Error(t, err)
+	_, _, err = validateGhInvocation("code-scanning dismiss", []string{"--reason", "false-positive", "--comment", "substantive reason goes here"})
+	require.Error(t, err)
+	_, _, err = validateGhInvocation("code-scanning dismiss", []string{"abc", "--reason", "false-positive", "--comment", "substantive reason goes here"})
+	require.Error(t, err)
+}
+
+func TestGhAPIEndpointAndFields(t *testing.T) {
+	t.Parallel()
+	listPath := ghSpecs["code-scanning list"].apiPath
+	dismissPath := ghSpecs["code-scanning dismiss"].apiPath
+
+	endpoint, err := ghAPIEndpoint("code-scanning list", listPath, "")
+	require.NoError(t, err)
+	require.Equal(t, "repos/{owner}/{repo}/code-scanning/alerts", endpoint)
+	_, err = ghAPIEndpoint("code-scanning dismiss", dismissPath, "")
+	require.Error(t, err)
+	endpoint, err = ghAPIEndpoint("code-scanning dismiss", dismissPath, "42")
+	require.NoError(t, err)
+	require.Equal(t, "repos/{owner}/{repo}/code-scanning/alerts/42", endpoint)
+
+	require.Equal(t,
+		[]string{"-f", "dismissed_reason=false-positive", "-f", "dismissed_comment=dir is workspace-bounded; argv allowlisted"},
+		ghAPIFields("code-scanning dismiss", []string{"42", "--reason", "false-positive", "--comment", "dir is workspace-bounded; argv allowlisted"}))
+	require.Equal(t,
+		[]string{"-f", "state=open", "-f", "per_page=50"},
+		ghAPIFields("code-scanning list", []string{"--state", "open", "--per-page", "50"}))
 }
 
 func TestGhRepoFromRemoteURL(t *testing.T) {

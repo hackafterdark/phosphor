@@ -5,6 +5,11 @@ host's GitHub credential, but the model never sees the credential and can
 only address the repository pinned to the workspace's `origin` remote. The
 tool injects `--repo <owner/repo>` (derived from the approved origin pin)
 into every call; `--repo`/`-R` cannot be supplied as arguments.
+API-backed subcommands (`code-scanning`) pin the workspace repository via
+`GH_REPO` endpoint templating instead, since `gh api` does not accept
+`--repo`.
+API-backed subcommands (`code-scanning`) template the pinned repository
+into their endpoint instead, since `gh api` does not accept `--repo`.
 
 Allowed subcommands:
 
@@ -20,19 +25,26 @@ Allowed subcommands:
 - `issue view` (read-only; `--comments`, `--json`; optional issue number)
 - `issue comment` (`--body`, optional issue number)
 - `release view` (read-only; `--json`; optional tag, or omit to target the latest release)
+- `code-scanning list` (read-only; `--state`, `--per-page`; internally pinned to the workspace repository's code-scanning alerts)
+- `code-scanning dismiss` (alert ID positional; `--reason` false-positive/won't-fix/used-for-examples and `--comment` (≥20 chars) both required; follows the normal permission policy)
 
 Everything else — `gh api`, `gh auth`, `gh config`, `gh alias`,
 `gh ssh-key`, `gh gpg-key`, `gh extension`, `gh codespace`, `gh repo`,
-`gh secret`, `gh variable` — is unreachable. In particular `gh api` can
-target any endpoint, including writes, so it is not part of the
-allowlist; use the read-only `run`/`workflow`/`pr checks` subcommands
-for CI diagnostics.
+`gh secret`, `gh variable` — is unreachable. In particular raw `gh api`
+can target any endpoint, including writes, so it is not part of the
+allowlist; the `code-scanning` subcommands reach the code-scanning
+endpoints internally, pinned to the workspace repository, and no other
+API endpoint is reachable. Use the read-only `run`/`workflow`/`pr checks`
+subcommands for CI diagnostics.
 
 Guarantees:
 
 - Fail closed: the workspace must be an initialized git repository with an
   approved `origin` pin; uninitialized or unpinned workspaces cannot use
   this tool.
+- `--repo`/`-R` cannot be supplied as arguments; API-backed subcommands
+  receive the pinned repository through `GH_REPO`, and any host `GH_REPO`
+  value is stripped before injection.
 - `--body-file` and `--template` are rejected (host-file exfiltration);
   content must be inline via `--title`/`--body`.
 - `--recurse-submodules` and `--force` are rejected on `pr checkout`.

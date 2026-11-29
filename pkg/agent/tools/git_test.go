@@ -163,6 +163,10 @@ func TestValidateGitInvocation_ReadOnlyTiers(t *testing.T) {
 		{"tag", []string{"-l"}},
 		{"rev-parse", []string{"--short", "HEAD"}},
 		{"stash", []string{"list"}},
+		{"blame", []string{"-L", "10,20", "HEAD", "--", "file.txt"}},
+		{"ls-files", []string{"--modified"}},
+		{"ls-tree", []string{"-r", "HEAD"}},
+		{"shortlog", []string{"-s", "HEAD~10..HEAD"}},
 	}
 	for _, tc := range cases {
 		argv, tier, err := validateGitInvocation(tc.sub, tc.args, wd)
@@ -210,6 +214,7 @@ func TestValidateGitInvocation_GatedTiers(t *testing.T) {
 		{"rebase", []string{"origin/main"}},
 		{"reset", []string{"--hard"}},
 		{"clean", []string{"-f", "-d"}},
+		{"restore", []string{"file.txt"}},
 	}
 	for _, tc := range cases {
 		_, tier, err := validateGitInvocation(tc.sub, tc.args, wd)
@@ -322,6 +327,38 @@ func TestValidateGitInvocation_ValueFlags(t *testing.T) {
 	require.Error(t, err) // missing value
 	_, _, err = validateGitInvocation("log", []string{"-n", "10"}, wd)
 	require.NoError(t, err)
+}
+
+func TestValidateGitInvocation_ValueFlagSpellings(t *testing.T) {
+	t.Parallel()
+	wd := t.TempDir()
+	// The `-<number>` count shorthand is git log/shortlog syntax for
+	// `-n <number>`; pass-through keeps the argv byte-identical.
+	argv, _, err := validateGitInvocation("log", []string{"--oneline", "-5"}, wd)
+	require.NoError(t, err)
+	require.Equal(t, []string{"log", "--oneline", "-5"}, argv)
+	_, _, err = validateGitInvocation("shortlog", []string{"-20"}, wd)
+	require.NoError(t, err)
+	// The shorthand is log-specific: add has no rev-listing semantics.
+	_, _, err = validateGitInvocation("add", []string{"-5"}, wd)
+	require.Error(t, err)
+	// Attached short values and `--flag=value` are single argv entries.
+	argv, _, err = validateGitInvocation("log", []string{"-n10"}, wd)
+	require.NoError(t, err)
+	require.Equal(t, []string{"log", "-n10"}, argv)
+	argv, _, err = validateGitInvocation("log", []string{"--grep=fix typo"}, wd)
+	require.NoError(t, err)
+	require.Equal(t, []string{"log", "--grep=fix typo"}, argv)
+	// Unallowlisted `=`-forms are still rejected.
+	_, _, err = validateGitInvocation("commit", []string{"--author=evil"}, wd)
+	require.Error(t, err)
+	// Pickaxe searches are allowed on log and diff, nowhere else.
+	_, _, err = validateGitInvocation("log", []string{"-S", "apiPath", "--oneline"}, wd)
+	require.NoError(t, err)
+	_, _, err = validateGitInvocation("diff", []string{"-G", "codeql", "HEAD~1..HEAD"}, wd)
+	require.NoError(t, err)
+	_, _, err = validateGitInvocation("status", []string{"-S", "apiPath"}, wd)
+	require.Error(t, err)
 }
 
 func TestGitNeutralizedEnv(t *testing.T) {
