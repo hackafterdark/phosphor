@@ -49,12 +49,18 @@ themselves:
   retrying through 'bash' or escalation — escalation would bypass the
   guardrail that just fired.
 
-The redirection is steering, not enforcement: workspace-local mutations
-('git add', 'git commit') can still run through 'bash' and bypass the
-pre-commit secret gate. Operators who want a hard block can add 'git'
-and 'gh' to 'tools.bash.banned_commands'; note that this also removes
-the legitimate raw-git fallback for unsupported operations such as
-'git clone' and 'gh api'.
+The redirection is backed by enforcement: while the mediated tools are
+registered, 'bash' classifies raw 'git'/'gh' invocations against the same
+tier tables. Read-only subcommands ('git status', 'git log', 'git diff',
+'gh pr view') stay unblocked; repo-mutating, credential-touching, and
+unsupported invocations ('git commit', 'git push', 'git remote add',
+'gh api') route to a prompt that YOLO mode, tool allow-lists, and hook
+pre-approvals cannot grant — denied outright in headless runs. The
+pre-commit secret gate therefore cannot be bypassed by typing the commit
+into 'bash'. Operators who want raw 'git'/'gh' unreachable from 'bash'
+entirely can still add them to 'tools.bash.banned_commands', but the
+tiering already covers the mutating cases; banning additionally removes
+the escalated fallback for 'git clone' and 'gh api'.
 
 ## Why mediated tools
 

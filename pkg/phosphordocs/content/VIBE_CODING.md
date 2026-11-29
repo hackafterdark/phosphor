@@ -69,6 +69,12 @@ trust line for this setup:
       "auto_escalate_commands": ["git", "gh", "go"],
       "trust_toolchain_caches": true,
       "sandbox_limits": { "max_procs": 512, "max_file_mb": 1024 }
+    },
+    "git": {
+      "push_policy": "feature_branches"
+    },
+    "gh": {
+      "token_env": "PHOSPHOR_GH_TOKEN"
     }
   }
 }
@@ -81,12 +87,13 @@ trust line for this setup:
   global file disables the sandbox, and a project file can never override
   any of these three choices downward.
 - **`auto_escalate_commands: ["git", "gh", "go"]`** — pre-grants the
-  sandbox-escalation prompt for these commands. `git` and `gh` *must* reach
-  host credentials (`~/.ssh`, git credential helpers, `GITHUB_TOKEN`) and
-  the network, which the sandbox denies; without this list every `git
-  commit` would stop for a per-command escalation prompt. The trust anchor
-  for the list is blunt: put on it exactly the commands you would run
-  yourself without reading their arguments. Prefix entries for finer
+  sandbox-escalation prompt for these commands. The mediated `git`/`gh`
+  tools (see below) already run host-side with credentials, so this list
+  exists for the operations they deliberately don't cover — `git clone`,
+  `git submodule`, `gh api` — which reach the network and host credentials
+  and would otherwise stop for a per-command escalation prompt. The trust
+  anchor for the list is blunt: put on it exactly the commands you would
+  run yourself without reading their arguments. Prefix entries for finer
   control — `["go build", "go test"]` pre-approves those but still prompts
   for `go run <anything>`. Compound commands (`git add -A && git commit`)
   are covered only when *every* program matches.
@@ -98,10 +105,24 @@ trust line for this setup:
   either way.
 - **`sandbox_limits`** — optional kernel resource caps so a runaway build
   can't fork-bomb or fill your disk. Omit for no caps.
+- **`tools.git.push_policy: "feature_branches"`** — how the mediated `git`
+  tool approves pushes. The default `"prompt"` gates every push (and fails
+  closed headless); `"feature_branches"` lets YOLO and headless runs push
+  any non-default branch unattended. Pushes to the default branch, diffs
+  touching `.github/workflows/`, force pushes, and secret-gate hits stay
+  gated regardless of the policy. Operator-floored: a project file can
+  only tighten it.
+- **`tools.gh.token_env: "PHOSPHOR_GH_TOKEN"`** — defense in depth for the
+  mediated `gh` tool: host-side `gh` inherits `gh auth login` state, which
+  often carries broad scopes; setting this makes `gh` use a repo-scoped
+  fine-grained PAT (recommended: `contents: write`, `pull_requests:
+  write`, no `workflows`, no admin) from the named environment variable
+  instead. The token value lives in the environment, never in the config
+  file, and is never logged or returned to the model.
 
 ### Project config — the consent shortcuts
 
-```json
+"""json
 {
   "$schema": "https://raw.githubusercontent.com/hackafterdark/phosphor/main/schema.json",
   "permissions": {
@@ -109,35 +130,52 @@ trust line for this setup:
       "view", "ls", "glob", "grep", "workspace_search",
       "structural_search", "lsp_diagnostics", "lsp_references",
       "todos", "scan_secrets",
-      "edit", "multiedit", "append", "write"
+      "edit", "multiedit", "append", "write",
+      "git", "gh"
     ],
     "allow_commands": [
-      "git", "gh",
       "go build", "go test", "go vet", "go mod",
       "gofumpt", "golangci-lint"
     ]
   }
 }
-```
+"""
 
-- **`allowed_tools`** — the read/inspect tools plus the file-editing tools.
+- **"allowed_tools"** — the read/inspect tools plus the file-editing tools.
   Edits stay inside the workspace (pathguard), the workspace is git-tracked,
-  and `git checkout` undoes any damage — that's the argument for including
-  `edit`/`write` here in a high-trust setup. Leave anything you're less
-  comfortable with (e.g. `bash` itself, `web_fetch`) off the list and it
+  and "git checkout" undoes any damage — that's the argument for including
+  "edit"/"write" here in a high-trust setup. Leave anything you're less
+  comfortable with (e.g. "bash" itself, "web_fetch") off the list and it
   keeps prompting.
-- **`allow_commands`** — argument-level auto-approval for the toolchain and
-  git/gh. A bare name (`git`) covers every invocation; a prefix (`go build`)
-  covers that subcommand only; compound commands prompt unless every part
-  matches; anything the parser can't statically verify (command
-  substitution, subshells) falls through to the prompt. This silences the
-  *prompt* only — the sandbox still runs the command.
+- **"git" and "gh" on "allowed_tools"** — these are the *mediated* git/gh
+  tools, not raw shell access. They run host-side with credential access
+  while the model stays blind to secrets, and every call is validated
+  against a strict tier table: read-only calls ("git status", "gh pr
+  view") never prompt; local calls ("git add", "git commit", "gh pr
+  create") follow this allow-list; gated calls ("git push" to the default
+  branch, "git pull", "git merge", "git rebase") always prompt regardless
+  of anything set here. This is where the everyday "git commit" /
+  "gh pr create" loop is silenced — the tools pre-scan commits, pushes,
+  and GitHub writes for secrets and block on a hit.
+- **"allow_commands"** — argument-level auto-approval for the toolchain.
+  "git"/"gh" do **not** belong here in this setup: raw "git"/"gh" typed
+  into "bash" is tier-gated against the mediated tools' validators
+  anyway — read-only subcommands stay unblocked, and repo-mutating or
+  credential-touching invocations ("git commit", "git push", "gh pr
+  create") route to a prompt that allow-lists and YOLO cannot grant
+  (denied headless). A bare name ("go") covers every invocation; a prefix
+  ("go build") covers that subcommand only; compound commands prompt
+  unless every part matches; anything the parser can't statically verify
+  (command substitution, subshells) falls through to the prompt. This
+  silences the *prompt* only — the sandbox still runs the command.
 
 With both files in place, launch with `phosphor --yolo` (or press `ctrl+y`)
 if you want no permission prompts even for the off-list tools — or skip `--yolo`
 and let the allow-lists carry the loop while anything unusual still asks.
 Note that `--yolo` and session grants still never grant sandbox
-escalation; only `auto_escalate_commands` does that, deliberately.
+escalation; only `auto_escalate_commands` does that, deliberately. For
+the same reason, `--yolo` never unlocks raw repo-mutating `git`/`gh` in
+`bash` — use the mediated tools, which run host-side anyway.
 
 ## How escalation works
 
@@ -183,6 +221,7 @@ No matter what `permissions`, `--yolo`, or session grants say:
 | Inline interpreter payloads (`sh -c '<payload>'`), `wsl`, host shells | escape-hatch gating |
 | Secret material reaching the model or the wire | redaction stack (on by default) |
 | Credential paths (`~/.ssh`, `~/.aws`, `.env`) | deny-read + sensitive-file redaction |
+| Raw repo-mutating `git`/`gh` in `bash` | tier gating via `BypassShortcuts` (interactive prompt; denied headless) |
 | Sandbox-escalation decisions | explicit prompt or `auto_escalate_commands` |
 
 ## When prompts still appear
@@ -192,15 +231,18 @@ the setup above, a prompt is *correct* behavior in these cases:
 
 | Command | Why it prompts |
 |---|---|
-| `rm .git/index.lock && git add .` | Compound command — `rm` isn't allowlisted, and **every** program in a compound must match |
-| `git commit -m "$(cat <<'EOF' ...)"` | Contains a command substitution — `$(...)` can't be statically verified, so the whole command falls through to the prompt |
+| `rm .git/index.lock && git add .` | Compound command — `rm` isn't allowlisted, and **every** program in a compound must match; separately, raw `git add` is tier-gated and `.git/` writes are fenced |
+| `git clone https://…` | Outside the mediated `git` tool's tier table — the raw command gates (and needs the `git` entry on `auto_escalate_commands` to run unsandboxed) |
 | `rm somefile` | `rm` isn't on `auto_escalate_commands` |
 
-The same strictness applies to `permissions.allow_commands` — both lists
-reuse the argv parser, so neither can be tricked by dynamic program names,
-subshells, or substitutions. If your workflow routinely uses heredoc-style
-commit messages, either accept the occasional prompt or keep commit
-message handling in the agent's hands (`git commit -m "plain text"`).
+The same strictness applies to `permissions.allow_commands` — the argv
+parser can't be tricked by dynamic program names, subshells, or
+substitutions. Raw `git`/`gh` typed into `bash` is gated against the
+mediated tools' tier table regardless of these lists: read-only
+subcommands stay unblocked, everything else prompts interactively and is
+denied headless. Day-to-day git/gh work — including heredoc-style commit
+messages — should go through the mediated `git`/`gh` tools, where it is
+credential-capable *and* secret-scanned without any shell quoting at all.
 
 ### Network egress
 
@@ -249,12 +291,16 @@ The recipe is toolchain-neutral — swap the allow-lists:
 | Node | `npm run`, `npm test`, `npm install`, `npx` | `npm`, `npx` |
 | Python | `pytest`, `ruff`, `mypy` | `python`, `pip` |
 
-For any of them, `git` and `gh` stay on both lists, and
-`trust_toolchain_caches: true` covers the npm/pip/cargo/Maven/Gradle cache
-roots automatically.
+For any of them, `git` and `gh` go through the mediated tools
+(`allowed_tools`, plus `auto_escalate_commands` for the unsupported
+operations), and `trust_toolchain_caches: true` covers the
+npm/pip/cargo/Maven/Gradle cache roots automatically.
 
 ## See also
 
+- [tools/GIT_GH_MEDIATION.md](tools/GIT_GH_MEDIATION.md) — the mediated
+  `git`/`gh` tools: tier tables, push policy, secret gates, and the raw
+  `git`/`gh` gating in `bash`.
 - [security/CONFIGURATION.md](security/CONFIGURATION.md) — every security
   control, the full evaluation-order table, and the kernel sandboxing
   details.
