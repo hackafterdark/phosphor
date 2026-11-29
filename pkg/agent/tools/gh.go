@@ -457,6 +457,25 @@ func validateGhInvocation(sub string, args []string) (argv []string, tier gitTie
 	return argv, spec.tier, nil
 }
 
+// ghChecksTable reports whether out is a `gh pr checks` results table.
+// gh exits 1 when any check on the PR fails or is pending; that is a
+// diagnostic result, not a tool failure. Rendering it as an error
+// response makes a valid check report look like the tool itself
+// failed, which confuses both the user and the model. Genuine gh
+// failures (unknown PR, auth, API errors) print a message instead of a
+// table and keep the error framing.
+func ghChecksTable(sub, out string) bool {
+	if sub != "pr checks" {
+		return false
+	}
+	for _, status := range []string{"\tpass\t", "\tfail\t", "\tpending\t", "\tskipping\t", "\tneutral\t"} {
+		if strings.Contains(out, status) {
+			return true
+		}
+	}
+	return false
+}
+
 // ghOutputForModel renders gh output for the model: secret redaction,
 // control-token defanging, and an untrusted-content boundary. gh output
 // carries arbitrary user-authored text (PR bodies, issue comments), so it
@@ -643,7 +662,7 @@ func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.T
 			}
 			source := fmt.Sprintf("gh %s (repo %s)", params.Subcommand, repo)
 			out = ghOutputForModel(out, source, policy)
-			if code != 0 {
+			if code != 0 && !ghChecksTable(params.Subcommand, out) {
 				return fantasy.NewTextErrorResponse(fmt.Sprintf("gh %s exited with code %d:\n%s", params.Subcommand, code, out)), nil
 			}
 			if strings.TrimSpace(out) == "" {

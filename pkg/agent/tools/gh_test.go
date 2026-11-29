@@ -306,6 +306,21 @@ func TestGhAPIEndpointAndFields(t *testing.T) {
 		ghAPIFields("code-scanning list", []string{"--state", "open", "--per-page", "50"}))
 }
 
+func TestGhChecksTable(t *testing.T) {
+	t.Parallel()
+	// gh pr checks exits 1 when checks fail or are pending; the table
+	// itself is a valid diagnostic result and must not be framed as a
+	// tool error.
+	table := "CodeQL\tfail\t3s\thttps://github.com/o/r/runs/1\nbuild\tpass\t2m\thttps://github.com/o/r/runs/2\n"
+	require.True(t, ghChecksTable("pr checks", table))
+	// Genuine gh failures print a message, not a table, and keep the
+	// error framing.
+	require.False(t, ghChecksTable("pr checks", "could not resolve pull request number 999999\n"))
+	require.False(t, ghChecksTable("pr checks", "no checks reported on the 'topic' branch\n"))
+	// Other subcommands are unaffected: non-zero exit stays an error.
+	require.False(t, ghChecksTable("pr view", table))
+}
+
 func TestGhRepoFromRemoteURL(t *testing.T) {
 	t.Parallel()
 	for _, url := range []string{
