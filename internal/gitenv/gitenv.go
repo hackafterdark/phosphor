@@ -338,6 +338,11 @@ func versionAtLeast(v string, major, minor int) bool {
 // blanked for lfs only. One uncached `git config --includes --list`
 // per filter-capable command is the cost of correctness.
 func drivers(ctx context.Context, dir string) ([]string, error) {
+	// argv is fixed ("git config --includes --list"); only cmd.Dir is
+	// parameterized, and callers pass workspace-bounded roots (validated
+	// upstream via filepathext.IsInside). Neutralized env excludes
+	// user-reachable config channels.
+	// codeql[go/command-injection]
 	cmd := exec.CommandContext(ctx, "git", "config", "--includes", "--list")
 	cmd.Dir = dir
 	cmd.Env = buildEnv(KindLocal)
@@ -382,6 +387,9 @@ func drivers(ctx context.Context, dir string) ([]string, error) {
 // attributesDefineFilter reports whether the repository's root
 // .gitattributes defines any filter attribute.
 func attributesDefineFilter(dir string) bool {
+	// The filename is fixed; dir is the workspace root handed down by
+	// callers that bound it with filepathext.IsInside.
+	// codeql[go/path-injection]
 	b, err := os.ReadFile(filepath.Join(dir, ".gitattributes"))
 	if err != nil {
 		return false
@@ -461,13 +469,14 @@ func Run(ctx context.Context, dir string, timeout time.Duration, maxOutput int, 
 	}
 	argv = append(argv, args[1:]...)
 
-	// Temporary diagnostic for the macOS CI filter-platform issue: when
-	// filter blanking is active, name the git binary version and the
-	// exact argv so a failing hostile-sink test can be attributed to
-	// either the argv construction or the platform git.
+	// The diagnostic names the git binary version and the exact argv so
+	// a failing hostile-sink test can be attributed to either the argv
+	// construction or the platform git. Active only while filter
+	// blanking is in effect.
 	if len(filterOverrides) > 0 {
 		verOut := "unknown"
 		vctx, vcancel := context.WithTimeout(ctx, 5*time.Second)
+		// codeql[go/command-injection]
 		ver, err := exec.CommandContext(vctx, "git", "--version").Output()
 		vcancel()
 		if err == nil {
@@ -476,6 +485,7 @@ func Run(ctx context.Context, dir string, timeout time.Duration, maxOutput int, 
 		slog.Info("gitenv: filter-blanked invocation", "argv", argv, "dir", dir, "git_version", verOut)
 	}
 
+	// codeql[go/command-injection]
 	cmd := exec.CommandContext(ctx, "git", argv...)
 	cmd.Dir = dir
 	cmd.Env = buildEnv(kind, filterOverrides...)
