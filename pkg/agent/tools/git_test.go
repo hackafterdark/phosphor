@@ -517,6 +517,14 @@ func runHostileSpawnCase(t *testing.T, tc hostileSpawnCase) {
 	_ = code
 	_ = err
 	_, statErr := os.Stat(marker)
+	if statErr == nil {
+		// Failure diagnostic: the git binary version pins whether the
+		// neutralized argv reached the intended git at all.
+		diag := exec.Command("git", "--version")
+		diag.Dir = dir
+		ver, _ := diag.Output()
+		t.Logf("%s: git binary: %s", tc.name, string(ver))
+	}
 	require.True(t, os.IsNotExist(statErr), "%s: hostile sink executed despite neutralization", tc.name)
 }
 

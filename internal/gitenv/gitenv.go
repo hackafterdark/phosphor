@@ -487,6 +487,20 @@ func Run(ctx context.Context, dir string, timeout time.Duration, maxOutput int, 
 	}
 	argv = append(argv, args[1:]...)
 
+	// Temporary diagnostic for the macOS CI filter-platform issue: name
+	// the git binary version and the exact argv so a failing hostile-sink
+	// test can be attributed to either the argv construction or the
+	// platform git.
+	verOut := "unknown"
+	if vctx, vcancel := context.WithTimeout(ctx, 5*time.Second); vctx != nil {
+		ver, err := exec.CommandContext(vctx, "git", "--version").Output()
+		vcancel()
+		if err == nil {
+			verOut = strings.TrimSpace(string(ver))
+		}
+	}
+	slog.Info("gitenv: invocation", "argv", argv, "dir", dir, "git_version", verOut)
+
 	cmd := exec.CommandContext(ctx, "git", argv...)
 	cmd.Dir = dir
 	cmd.Env = buildEnv(kind, filterOverrides...)
