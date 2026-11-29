@@ -132,8 +132,11 @@ func seatbeltProfile(spec Spec) string {
 	// allowlist-only and cannot carve a deny hole into the recursive RW
 	// workspace grant (see enforce_linux.go).
 	if spec.WorkspaceRoot != "" {
+		// Seatbelt is macOS-only, so the deny path is always in slash
+		// form; normalize even when the profile is built on Windows
+		// (e.g. by tests).
 		if params := seatbeltRuleParams("subpath",
-			[]string{filepath.Join(spec.WorkspaceRoot, ".git")}); params != "" {
+			[]string{filepath.ToSlash(filepath.Join(spec.WorkspaceRoot, ".git"))}); params != "" {
 			fmt.Fprintf(&b, "(deny file-write* %s)\n", params)
 		}
 	}

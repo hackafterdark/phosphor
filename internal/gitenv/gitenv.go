@@ -449,10 +449,7 @@ func Run(ctx context.Context, dir string, timeout time.Duration, maxOutput int, 
 	// appended after a `--` pathspec separator would be parsed as a
 	// path, not a flag.
 	argv := make([]string, 0, len(args)+3)
-	argv = append(argv, noPager, args[0])
-	argv = append(argv, diffFlagsFor(args[0])...)
-	argv = append(argv, args[1:]...)
-
+	argv = append(argv, noPager)
 	// Pre-compute filter overrides when the subcommand can execute or
 	// apply display/apply filters. textconv is included because an
 	// empty-value override genuinely unsets it and older gits lack the
@@ -471,6 +468,24 @@ func Run(ctx context.Context, dir string, timeout time.Duration, maxOutput int, 
 			}
 		}
 	}
+	// Filter overrides are applied as `git -c` command-line options, not
+	// GIT_CONFIG_* environment variables: gits exist (observed on macOS
+	// CI) that silently ignore empty-value GIT_CONFIG_VALUE overrides for
+	// filter.* keys while honoring them for ordinary keys. Command-line
+	// -c has universal precedence and version support, so the blanking
+	// cannot be platform-defeated.
+	if len(filterOverrides) > 0 {
+		argv = argv[:1]
+		for _, o := range filterOverrides {
+			argv = append(argv, "-c", o[0]+"="+o[1])
+		}
+		argv = append(argv, args[0])
+		argv = append(argv, diffFlagsFor(args[0])...)
+	} else {
+		argv = append(argv, args[0])
+		argv = append(argv, diffFlagsFor(args[0])...)
+	}
+	argv = append(argv, args[1:]...)
 
 	cmd := exec.CommandContext(ctx, "git", argv...)
 	cmd.Dir = dir
