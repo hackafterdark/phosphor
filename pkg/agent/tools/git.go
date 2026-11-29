@@ -223,6 +223,23 @@ func IsGitRepo(dir string) bool {
 // validateGitInvocation turns model-supplied subcommand+args into a
 // validated argv (including the leading subcommand) and the required
 // approval tier. Anything outside the strict allowlists is denied.
+// dropRepeatedSubcommand strips a leading subcommand echo from args
+// (e.g. subcommand "status" with args ["status", "--short"]). The schema
+// forbids repeating the subcommand, but models occasionally echo it; the
+// echoed tokens can never be valid arguments where they appear, so
+// stripping them cannot change the intended invocation. The mediated
+// tool normalizes instead of rejecting, while the raw git/gh bash
+// classifier keeps the strict validator behavior.
+func dropRepeatedSubcommand(sub string, args []string) []string {
+	for _, tok := range strings.Fields(sub) {
+		if len(args) == 0 || args[0] != tok {
+			return args
+		}
+		args = args[1:]
+	}
+	return args
+}
+
 func validateGitInvocation(sub string, args []string, workingDir string) (argv []string, tier gitTier, err error) {
 	spec, ok := gitSpecs[sub]
 	if !ok {
@@ -870,7 +887,7 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 				attribute.String("gen_ai.tool.call.arguments", call.Input),
 			)
 
-			argv, tier, err := validateGitInvocation(params.Subcommand, params.Args, absWorkingDir)
+			argv, tier, err := validateGitInvocation(params.Subcommand, dropRepeatedSubcommand(params.Subcommand, params.Args), absWorkingDir)
 			if err != nil {
 				return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
 			}

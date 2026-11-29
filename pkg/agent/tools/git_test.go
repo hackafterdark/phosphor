@@ -1484,3 +1484,39 @@ func TestGitToolPinPersistsAcrossRebuild(t *testing.T) {
 	// on rebuild.
 	require.Equal(t, 1, perms2.bypassActions["pin"], "changed origin must require pin approval")
 }
+
+func TestDropRepeatedSubcommand(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, []string{"--short"}, dropRepeatedSubcommand("status", []string{"status", "--short"}))
+	require.Equal(t, []string{"123"}, dropRepeatedSubcommand("pr view", []string{"pr", "view", "123"}))
+	// No echo: args are left untouched.
+	require.Equal(t, []string{"origin", "main"}, dropRepeatedSubcommand("push", []string{"origin", "main"}))
+	// Partial echo (only the second token present) is not stripped.
+	require.Equal(t, []string{"view", "123"}, dropRepeatedSubcommand("pr view", []string{"view", "123"}))
+	// Echo mid-args is not stripped; only the leading position is.
+	require.Equal(t, []string{"--json", "status"}, dropRepeatedSubcommand("status", []string{"--json", "status"}))
+}
+
+func TestGitToolRepeatedSubcommandNormalized(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+	repo := t.TempDir()
+	_, code, err := gitExec(ctx, repo, 10*time.Second, "init", ".")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+
+	perms := &gitPermRecorder{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
+	tool := NewGitTool(perms, repo, config.ToolGit{}, nil, NewOriginPinStore())
+
+	// A model echoing the subcommand into args must be normalized, not
+	// rejected with the unsupported-operation steer.
+	input, err := json.Marshal(GitParams{Subcommand: "status", Args: []string{"status"}})
+	require.NoError(t, err)
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "c", Name: GitToolName, Input: string(input)})
+	require.NoError(t, err)
+	require.NotContains(t, resp.Content, "unsupported")
+	require.NotContains(t, resp.Content, "positional arguments")
+	require.Contains(t, resp.Content, "On branch")
+}

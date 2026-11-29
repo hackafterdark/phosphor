@@ -389,7 +389,7 @@ func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.T
 				attribute.String("gen_ai.tool.call.arguments", call.Input),
 			)
 
-			argvTail, tier, err := validateGhInvocation(params.Subcommand, params.Args)
+			argvTail, tier, err := validateGhInvocation(params.Subcommand, dropRepeatedSubcommand(params.Subcommand, params.Args))
 			if err != nil {
 				return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
 			}
