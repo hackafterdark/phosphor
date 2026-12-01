@@ -925,7 +925,9 @@ func TestPushTargetBranch(t *testing.T) {
 	require.Equal(t, "topic", branch)
 	branch, err = pushTargetBranch(ctx, dir, []string{"push", "origin", "HEAD:refs/heads/topic"})
 	require.NoError(t, err)
-	require.Equal(t, "refs/heads/topic", branch)
+	// Qualified destinations canonicalize to the short branch name so
+	// equivalent spellings follow the same push-policy path.
+	require.Equal(t, "topic", branch)
 }
 
 // TestResolveSourceCommit pins the push source to one commit ID so the

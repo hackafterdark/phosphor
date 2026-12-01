@@ -629,6 +629,13 @@ func gitPushGateTier(validated gitTier, branch, def string, touchesWorkflows boo
 	return pushPolicy != config.GitPushPolicyFeatureBranches
 }
 
+// canonicalBranchRef normalizes a push destination to its short branch
+// name so fully qualified and short spellings of the same destination
+// follow the same policy path (refs/heads/feat/x == feat/x).
+func canonicalBranchRef(name string) string {
+	return strings.TrimPrefix(name, "refs/heads/")
+}
+
 // pushTargetBranch derives the branch a push operation would update.
 func pushTargetBranch(ctx context.Context, dir string, argv []string) (string, error) {
 	// argv: <subcommand> [origin] [refspec...]; positional tail after the
@@ -643,9 +650,9 @@ func pushTargetBranch(ctx context.Context, dir string, argv []string) (string, e
 	if len(pos) > 0 {
 		target := pos[len(pos)-1]
 		if _, remote, ok := strings.Cut(target, ":"); ok {
-			return remote, nil
+			return canonicalBranchRef(remote), nil
 		}
-		return target, nil
+		return canonicalBranchRef(target), nil
 	}
 	// No refspec: the current branch decides.
 	out, code, err := gitExec(ctx, dir, 10*time.Second, "symbolic-ref", "--short", "HEAD")
