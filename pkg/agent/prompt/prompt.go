@@ -16,6 +16,7 @@ import (
 	"github.com/hackafterdark/phosphor/internal/filepathext"
 	"github.com/hackafterdark/phosphor/internal/gitenv"
 	"github.com/hackafterdark/phosphor/internal/home"
+	"github.com/hackafterdark/phosphor/pkg/agent/tools"
 	"github.com/hackafterdark/phosphor/pkg/config"
 	"github.com/hackafterdark/phosphor/pkg/security/externalcontent"
 	"github.com/hackafterdark/phosphor/pkg/skills"
@@ -61,7 +62,8 @@ type PromptDat struct {
 	AgentConfig               *config.AgentConfig
 	WorkingDir                string
 	IsGitRepo                 bool
-	GitGhToolsEnabled         bool
+	GitTooling                bool
+	GhTooling                 bool
 	Platform                  string
 	Date                      string
 	GitStatus                 string
@@ -479,7 +481,8 @@ func (p *Prompt) promptData(ctx context.Context, provider, model string, store *
 		AgentConfig:               agentCfg,
 		WorkingDir:                filepath.ToSlash(workingDir),
 		IsGitRepo:                 isGit,
-		GitGhToolsEnabled:         gitGhToolsEnabled(cfg, store.WorkingDir()),
+		GitTooling:                gitToolingEnabled(cfg, store.WorkingDir()),
+		GhTooling:                 ghToolingEnabled(cfg, store.WorkingDir()),
 		Platform:                  platform,
 		Date:                      p.now().Format("1/2/2006"),
 		AvailSkillXML:             availSkillXML,
@@ -510,20 +513,30 @@ func isGitRepo(dir string) bool {
 	return err == nil
 }
 
-// gitGhToolsEnabled reports whether the mediated git and gh tools reach
-// the agent in this workspace, mirroring the coordinator's registration
-// rules. The system prompt's tool-preference guidance is conditioned on
-// this so the model is never told to prefer tools it cannot see.
-func gitGhToolsEnabled(cfg *config.Config, workingDir string) bool {
-	if !config.WorkspaceToolingAllowed(workingDir) {
-		return false
-	}
-	for _, name := range cfg.Options.DisabledTools {
-		if name == "git" || name == "gh" {
-			return false
+// gitToolingEnabled reports whether the mediated git tool reaches the
+// agent in this workspace. The system prompt's tool-preference guidance
+// is conditioned per tool so the model is never told to prefer a tool it
+// cannot see.
+func gitToolingEnabled(cfg *config.Config, workingDir string) bool {
+	return config.WorkspaceToolingAllowed(workingDir) &&
+		!toolDisabled(cfg, "git")
+}
+
+// ghToolingEnabled mirrors the coordinator's gh registration rule: the
+// gh binary must also be present, or the prompt would steer the model to
+// a tool that was never registered.
+func ghToolingEnabled(cfg *config.Config, workingDir string) bool {
+	return config.WorkspaceToolingAllowed(workingDir) &&
+		tools.GhAvailable() && !toolDisabled(cfg, "gh")
+}
+
+func toolDisabled(cfg *config.Config, name string) bool {
+	for _, disabled := range cfg.Options.DisabledTools {
+		if disabled == name {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 func getGitStatus(ctx context.Context, dir string) (string, error) {

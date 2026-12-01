@@ -56,10 +56,14 @@ Approval tiers:
 Push approval policy (`tools.git.push_policy`, default `prompt`):
 - `prompt`: every `push` requires interactive approval; headless runs
   are denied.
-- `feature_branches`: pushes to non-default branches are approved
-  automatically (YOLO and headless/scheduled runs included), provided
-  `origin` was pinned at startup. Pushes to the default branch and
-  pushes touching `.github/workflows/` stay gated in both modes, and
-  force pushes and secret-gate hits stay blocked.
+- `feature_branches`: a clean push to a known non-default branch is
+  eligible for the normal permission shortcuts (YOLO mode and allowlists
+  can approve it; headless runs then proceed without a prompt). It is
+  not auto-approved in general: the normal permission service is still
+  consulted and may prompt. The origin pin need not have been
+  established at startup — an origin approved later is also eligible.
+  Pushes to the default branch, pushes to an unresolvable default
+  branch, and pushes touching `.github/workflows/` stay gated in both
+  modes, and force pushes and secret-gate hits stay blocked.
 
 Force pushes (`--force`, `-f`, `--force-with-lease`) are not supported.

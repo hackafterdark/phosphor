@@ -88,13 +88,17 @@ func runtimeIsWindows() bool {
 // It is probed once per process; the probe itself runs with the
 // neutralization env applied so repo-local config cannot influence it.
 type hostDefaults struct {
-	once       sync.Once
-	sshCmd     string
-	gpgProg    string
-	gpgArgs    string
-	signCommit string
-	signTag    string
-	credHelper string
+	once        sync.Once
+	sshCmd      string
+	gpgProg     string
+	gpgArgs     string
+	signCommit  string
+	signTag     string
+	signFormat  string
+	sshSignProg string
+	sshKeyFile  string
+	credChain   []string
+	credURLSect [][2]string
 }
 
 var host hostDefaults
@@ -108,6 +112,10 @@ func (h *hostDefaults) probe() {
 		}
 		h.gpgProg, h.gpgArgs = falseProgram()
 		h.signCommit, h.signTag = "false", "false"
+		// Pin the backend explicitly: the git default is openpgp, and an
+		// empty override would let repo config select gpg.format=ssh.
+		h.signFormat = "openpgp"
+		h.sshSignProg, _ = falseProgram()
 		if v, ok := hostConfigValue("gpg.program"); ok && v != "" {
 			h.gpgProg, h.gpgArgs = v, ""
 		}
@@ -117,9 +125,23 @@ func (h *hostDefaults) probe() {
 		if v, ok := hostConfigValue("tag.gpgsign"); ok && (v == "true" || v == "1") {
 			h.signTag = "true"
 		}
-		if v, ok := hostConfigValue("credential.helper"); ok && v != "" {
-			h.credHelper = v
+		if v, ok := hostConfigValue("gpg.format"); ok && v != "" {
+			h.signFormat = v
 		}
+		// SSH signing executes gpg.ssh.program (default ssh-keygen) and
+		// consults gpg.ssh.keyfile; repo config can redirect either to a
+		// hostile executable or key, so pin the host values (or a failing
+		// program when the host configured none).
+		if v, ok := hostConfigValue("gpg.ssh.program"); ok && v != "" {
+			h.sshSignProg = v
+		}
+		if v, ok := hostConfigValue("gpg.ssh.keyfile"); ok && v != "" {
+			h.sshKeyFile = v
+		}
+		// Capture the ordered host helper chain and any URL-scoped helper
+		// entries from the host global config only (system config is
+		// excluded); repo-local definitions can never appear here.
+		h.credChain, h.credURLSect = hostCredentialConfig()
 	})
 }
 
@@ -142,6 +164,42 @@ func hostConfigValue(key string) (string, bool) {
 		return "", false
 	}
 	return v, true
+}
+
+// hostCredentialConfig collects the host's credential configuration from
+// the host global config only: the ordered credential.helper chain and
+// URL-scoped `credential.<url>.helper` entries (returned as pre-formed
+// config keys). The probe runs from a neutral directory with repo and
+// system config disabled, so repository config can never appear here.
+func hostCredentialConfig() ([]string, [][2]string) {
+	var chain []string
+	var scoped [][2]string
+	cmd := exec.Command("git", "config", "--global", "--list")
+	cmd.Dir = os.TempDir()
+	cmd.Env = probeEnv()
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := cmd.Run(); err != nil {
+		return nil, nil
+	}
+	for _, line := range strings.Split(out.String(), "\n") {
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		if key == "credential.helper" {
+			chain = append(chain, val)
+			continue
+		}
+		// URL-scoped helpers live in `credential.<url>` subsections;
+		// git's own key spelling for them is credential.<url>.helper.
+		if sect, rest, ok := strings.Cut(key, "."); ok && sect == "credential" {
+			if name, _, _ := strings.Cut(rest, "."); name == "helper" {
+				scoped = append(scoped, [2]string{key, val})
+			}
+		}
+	}
+	return chain, scoped
 }
 
 // probeEnv is the environment for host-default probing: sanitized
@@ -188,6 +246,20 @@ func buildEnv(kind Kind, extra ...[2]string) []string {
 		{"gpg.program", host.gpgProg},
 		{"commit.gpgsign", host.signCommit},
 		{"tag.gpgsign", host.signTag},
+		// Pin the signing backend too: with gpg.format=ssh, repo config
+		// could select gpg.ssh.program/defaultKeyCommand and execute code
+		// outside the sandbox. Pin the host format and executables; where
+		// the host configured none, a failing program neutralizes the
+		// sink and blanked key/signer paths deny repo-controlled files.
+		{"gpg.format", host.signFormat},
+		{"gpg.ssh.program", host.sshSignProg},
+		{"gpg.ssh.keyfile", host.sshKeyFile},
+		{"gpg.ssh.allowedSignersFile", ""},
+		// gpg.ssh.defaultKeyCommand runs to obtain a signing key when
+		// none is specified; repo config could point it at a hostile
+		// executable, so blank it (git then falls back to
+		// gpg.ssh.keyfile, which is itself pinned to the host value).
+		{"gpg.ssh.defaultKeyCommand", ""},
 	}
 	switch kind {
 	case KindLocal:
@@ -200,10 +272,15 @@ func buildEnv(kind Kind, extra ...[2]string) []string {
 		// legitimate host authentication (gh auth, Keychain, GCM), so
 		// the host's helper chain is pinned instead: an empty value
 		// first resets the chain (dropping repo-local definitions),
-		// then the host helper is restored at higher precedence.
+		// then the host helpers are restored in order at higher
+		// precedence. URL-scoped host helper entries are replayed too,
+		// since a host may authenticate only through those.
 		overrides = append(overrides, [2]string{"credential.helper", ""})
-		if host.credHelper != "" {
-			overrides = append(overrides, [2]string{"credential.helper", host.credHelper})
+		for _, helper := range host.credChain {
+			overrides = append(overrides, [2]string{"credential.helper", helper})
+		}
+		for _, u := range host.credURLSect {
+			overrides = append(overrides, u)
 		}
 	}
 	overrides = append(overrides, extra...)

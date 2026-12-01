@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -386,7 +387,7 @@ func TestGitNeutralizedEnv(t *testing.T) {
 	require.Contains(t, joined, "MY_HARMLESS_VAR=keep-me")
 
 	// Neutralizing overrides are injected via GIT_CONFIG_*.
-	require.Contains(t, joined, "GIT_CONFIG_COUNT=9")
+	require.Contains(t, joined, "GIT_CONFIG_COUNT=14")
 	require.Contains(t, joined, "GIT_CONFIG_KEY_0=core.hooksPath")
 	require.Contains(t, joined, "GIT_CONFIG_VALUE_0="+os.DevNull)
 	require.Contains(t, joined, "GIT_CONFIG_KEY_1=core.fsmonitor")
@@ -399,13 +400,25 @@ func TestGitNeutralizedEnv(t *testing.T) {
 	require.Contains(t, joined, "GIT_CONFIG_VALUE_4=never")
 	// GPG programs execute on signed commits/tags; the neutralized
 	// program is a failing binary unless the host configured signing.
+	// The signing backend is pinned too (format, ssh program/keyfile),
+	// so repo config cannot select an uncontrolled signing executable.
 	require.Contains(t, joined, "GIT_CONFIG_KEY_5=gpg.program")
 	require.Contains(t, joined, "GIT_CONFIG_KEY_6=commit.gpgsign")
 	require.Contains(t, joined, "GIT_CONFIG_KEY_7=tag.gpgsign")
+	require.Contains(t, joined, "GIT_CONFIG_KEY_8=gpg.format")
+	require.Contains(t, joined, "GIT_CONFIG_VALUE_8=openpgp")
+	require.Contains(t, joined, "GIT_CONFIG_KEY_9=gpg.ssh.program")
+	require.Contains(t, joined, "GIT_CONFIG_KEY_10=gpg.ssh.keyfile")
+	require.Contains(t, joined, "GIT_CONFIG_KEY_11=gpg.ssh.allowedSignersFile")
+	require.Contains(t, joined, "GIT_CONFIG_VALUE_11=")
+	// gpg.ssh.defaultKeyCommand is blanked so repo config cannot redirect
+	// the ssh signing key lookup to a hostile executable.
+	require.Contains(t, joined, "GIT_CONFIG_KEY_12=gpg.ssh.defaultKeyCommand")
+	require.Contains(t, joined, "GIT_CONFIG_VALUE_12=")
 	// credential.helper is blanked for local subcommands (empty value
 	// resets the chain).
-	require.Contains(t, joined, "GIT_CONFIG_KEY_8=credential.helper")
-	require.Contains(t, joined, "GIT_CONFIG_VALUE_8=")
+	require.Contains(t, joined, "GIT_CONFIG_KEY_13=credential.helper")
+	require.Contains(t, joined, "GIT_CONFIG_VALUE_13=")
 	// System and attribute-file config from the host cannot smuggle exec
 	// sinks either.
 	require.Contains(t, joined, "GIT_CONFIG_NOSYSTEM=1")
@@ -434,18 +447,62 @@ func TestGitNeutralizedEnv(t *testing.T) {
 // TestGitEnv_CredentialHelperNetworkPin verifies the network kind pins
 // the host credential helper chain instead of blanking it, so gh auth /
 // Keychain / GCM keep working while repo-local helpers cannot override.
+// The host chain length varies with the host config, so the assertions
+// scan the built environment rather than relying on fixed indices.
 func TestGitEnv_CredentialHelperNetworkPin(t *testing.T) {
-	t.Setenv("GIT_CONFIG_GLOBAL", "/tmp/does-not-exist")
 	env := gitenv.Env(gitenv.KindNetwork)
+
+	// Find the credential.helper override entries in order.
+	keyAt := map[int]string{}
+	valAt := map[int]string{}
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		if i, err := strconv.Atoi(strings.TrimPrefix(k, "GIT_CONFIG_KEY_")); err == nil && strings.HasPrefix(k, "GIT_CONFIG_KEY_") {
+			keyAt[i] = v
+		} else if i, err := strconv.Atoi(strings.TrimPrefix(k, "GIT_CONFIG_VALUE_")); err == nil && strings.HasPrefix(k, "GIT_CONFIG_VALUE_") {
+			valAt[i] = v
+		}
+	}
+	var chain []string
+	// credential.helper entries follow the base neutralization overrides;
+	// locate the block wherever it begins rather than assuming index 0.
+	for i := 0; ; i++ {
+		if keyAt[i] != "credential.helper" {
+			if len(chain) > 0 {
+				break
+			}
+			continue
+		}
+		chain = append(chain, valAt[i])
+	}
+	// The chain always starts with the empty reset; only host-probed
+	// helpers may follow. Repo-local definitions can never appear here
+	// because the probe reads host global config only.
+	require.NotEmpty(t, chain)
+	require.Equal(t, "", chain[0], "first credential.helper entry must reset the chain")
+	// Host helpers, when present, are restored in order after the reset;
+	// each restored entry is a non-empty helper definition.
+	for _, helper := range chain[1:] {
+		require.NotEmpty(t, helper)
+	}
+	// The probe itself cannot be hijacked by system config.
 	joined := strings.Join(env, "\n")
-	// The chain is reset first, then repopulated with the host value;
-	// repo-local credential.helper definitions cannot win over both.
-	require.Contains(t, joined, "GIT_CONFIG_KEY_8=credential.helper")
-	require.Contains(t, joined, "GIT_CONFIG_VALUE_8=")
-	// The second (higher-precedence) entry must come from the host probe,
-	// never from the repository config; GIT_CONFIG_NOSYSTEM keeps the
-	// probe itself out of reach of system config.
 	require.Contains(t, joined, "GIT_CONFIG_NOSYSTEM=1")
+}
+
+// TestGitEnv_SigningBackendPinned verifies the signing backend and its
+// executables are pinned from host config (or neutralized), so repo
+// config cannot select gpg.format=ssh with a repo-controlled
+// gpg.ssh.program/defaultKeyCommand and execute code outside the sandbox.
+func TestGitEnv_SigningBackendPinned(t *testing.T) {
+	env := gitenv.Env(gitenv.KindLocal)
+	joined := strings.Join(env, "\n")
+	require.Contains(t, joined, "GIT_CONFIG_KEY_8=gpg.format")
+	require.Contains(t, joined, "GIT_CONFIG_VALUE_8=openpgp")
+	require.Contains(t, joined, "GIT_CONFIG_KEY_9=gpg.ssh.program")
+	require.Contains(t, joined, "GIT_CONFIG_KEY_10=gpg.ssh.keyfile")
+	// The allowed-signers path is never repo-controlled.
+	require.Contains(t, joined, "GIT_CONFIG_VALUE_11=")
 }
 
 func TestGitExec_NeutralizesHostileRepoConfig(t *testing.T) {
@@ -869,6 +926,52 @@ func TestPushTargetBranch(t *testing.T) {
 	branch, err = pushTargetBranch(ctx, dir, []string{"push", "origin", "HEAD:refs/heads/topic"})
 	require.NoError(t, err)
 	require.Equal(t, "refs/heads/topic", branch)
+}
+
+// TestResolveSourceCommit pins the push source to one commit ID so the
+// secret and workflow gates evaluate exactly the commits the push
+// transmits.
+func TestResolveSourceCommit(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	dir := t.TempDir()
+	ctx := context.Background()
+	initTestRepo(t, ctx, dir)
+	commitAll(t, ctx, dir, "init")
+
+	id, err := resolveSourceCommit(ctx, dir, "main")
+	require.NoError(t, err)
+	require.Len(t, id, 40)
+
+	_, err = resolveSourceCommit(ctx, dir, "refs/heads/does-not-exist")
+	require.Error(t, err)
+}
+
+// TestVerifyPushSourceUnchanged covers the post-approval TOCTOU check:
+// a source branch that advances after the gates ran must fail closed.
+func TestVerifyPushSourceUnchanged(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	dir := t.TempDir()
+	ctx := context.Background()
+	initTestRepo(t, ctx, dir)
+	commitAll(t, ctx, dir, "init")
+
+	id, err := resolveSourceCommit(ctx, dir, "main")
+	require.NoError(t, err)
+	require.NoError(t, verifyPushSourceUnchanged(ctx, dir, "main", id))
+
+	// The branch advances: the pinned ID no longer matches the tip.
+	_, code, err := gitExec(ctx, dir, 10*time.Second, "commit", "--allow-empty", "-m", "advance")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+
+	err = verifyPushSourceUnchanged(ctx, dir, "main", id)
+	require.Error(t, err)
+	require.True(t, errors.Is(err, errGitBoundary),
+		"advanced push source must be a policy denial, not an escalation")
 }
 
 func TestPushTouchesWorkflows(t *testing.T) {
@@ -1424,47 +1527,71 @@ func (m *gitPermRecorder) SubscribeNotifications(ctx context.Context) <-chan pub
 }
 
 // gitPushFixtureRepo builds a repo with a main base commit and a
-// feature branch carrying one commit, backed by a bare upstream.
-func gitPushFixtureRepo(t *testing.T) string {
+// feature branch carrying one commit, backed by a bare upstream. It
+// returns the working repo and the bare upstream so callers can assert
+// on refs the upstream actually received.
+func gitPushFixtureRepo(t *testing.T) (repo, upstream string) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
 	ctx := context.Background()
-	upstream := t.TempDir()
+	upstream = t.TempDir()
 	_, code, err := gitExec(ctx, upstream, 10*time.Second, "init", "--bare", ".")
 	require.NoError(t, err)
 	require.Equal(t, 0, code)
 
-	repo := t.TempDir()
-	_, code, err = gitExec(ctx, repo, 10*time.Second, "init", ".")
+	repo = t.TempDir()
+	// Force the default branch name so the base commit lands on main
+	// regardless of the developer's init.defaultBranch; otherwise the
+	// setup push below would fail and the fixture would silently lose
+	// its advertised upstream base.
+	_, code, err = gitExec(ctx, repo, 10*time.Second, "init", "--initial-branch=main", ".")
 	require.NoError(t, err)
 	require.Equal(t, 0, code)
 	_, code, err = gitExec(ctx, repo, 10*time.Second, "config", "user.email", "t@t")
 	require.NoError(t, err)
+	require.Equal(t, 0, code)
 	_, code, err = gitExec(ctx, repo, 10*time.Second, "config", "user.name", "t")
 	require.NoError(t, err)
-	_, code, err = gitExec(ctx, repo, 10*time.Second, "remote", "add", "origin", upstream)
+	require.Equal(t, 0, code)
+	// The upstream is advertised over file:// rather than a bare path so
+	// git uses the streaming local transport instead of the --local
+	// hardlink optimization, which fails with "Invalid cross-device
+	// link" on hosts whose temporary object staging lives on a different
+	// device than the repositories. Real remotes are always URLs, so
+	// file:// is also the more faithful fixture.
+	_, code, err = gitExec(ctx, repo, 10*time.Second, "remote", "add", "origin", "file://"+upstream)
 	require.NoError(t, err)
+	require.Equal(t, 0, code)
 	require.NoError(t, os.WriteFile(repo+"/base.txt", []byte("base\n"), 0o644))
 	_, code, err = gitExec(ctx, repo, 10*time.Second, "add", "base.txt")
 	require.NoError(t, err)
+	require.Equal(t, 0, code)
 	_, code, err = gitExec(ctx, repo, 10*time.Second, "commit", "-m", "base")
 	require.NoError(t, err)
-	_, code, err = gitExec(ctx, repo, 10*time.Second, "push", "origin", "main")
+	require.Equal(t, 0, code)
+	out, code, err := gitExec(ctx, repo, 10*time.Second, "push", "origin", "main")
 	require.NoError(t, err)
+	if code != 0 {
+		t.Fatalf("fixture setup push failed code=%d out=%q", code, out)
+	}
 	// A real clone carries refs/remotes/origin/HEAD; git push does not set
 	// it, so establish the default-branch pointer for the tool to resolve.
 	_, code, err = gitExec(ctx, repo, 10*time.Second, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 	require.NoError(t, err)
+	require.Equal(t, 0, code)
 	_, code, err = gitExec(ctx, repo, 10*time.Second, "checkout", "-b", "feat/test-branch")
 	require.NoError(t, err)
+	require.Equal(t, 0, code)
 	require.NoError(t, os.WriteFile(repo+"/work.txt", []byte("work\n"), 0o644))
 	_, code, err = gitExec(ctx, repo, 10*time.Second, "add", "work.txt")
 	require.NoError(t, err)
+	require.Equal(t, 0, code)
 	_, code, err = gitExec(ctx, repo, 10*time.Second, "commit", "-m", "work")
 	require.NoError(t, err)
-	return repo
+	require.Equal(t, 0, code)
+	return repo, upstream
 }
 
 // TestGitToolPushApprovalTier pins the approval routing for pushes:
@@ -1482,7 +1609,7 @@ func TestGitToolPushApprovalTier(t *testing.T) {
 		{"prompt", config.GitPushPolicyPrompt, 1, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			repo := gitPushFixtureRepo(t)
+			repo, upstream := gitPushFixtureRepo(t)
 			perms := &gitPermRecorder{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
 			tool := NewGitTool(perms, repo, config.ToolGit{PushPolicy: tc.pushPolicy}, nil, NewOriginPinStore())
 			ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
@@ -1492,10 +1619,21 @@ func TestGitToolPushApprovalTier(t *testing.T) {
 				Args:       []string{"-u", "origin", "feat/test-branch"},
 			})
 			require.NoError(t, err)
+
 			_, err = tool.Run(ctx, fantasy.ToolCall{ID: "call-1", Name: GitToolName, Input: string(input)})
 			require.NoError(t, err)
 			require.Equal(t, tc.wantBypass, perms.bypassRequestCount, "gated (BypassShortcuts) requests")
 			require.Equal(t, tc.wantLocal, perms.requestCount, "unattended (Request) requests")
+			// The recorder approves every request, so the push must have
+			// actually reached the bare upstream: routing assertions alone
+			// would pass even if the push failed after recording permission.
+			// ls-remote queries the upstream from the source repo; running
+			// git inside the bare upstream itself is refused by the
+			// neutralized env's safe.bareRepository=explicit override.
+			out, code, err := gitExec(context.Background(), repo, 10*time.Second, "ls-remote", upstream, "refs/heads/feat/test-branch")
+			require.NoError(t, err)
+			require.Equal(t, 0, code, "feature ref missing from bare upstream: push did not complete")
+			require.Contains(t, out, "refs/heads/feat/test-branch")
 		})
 	}
 }

@@ -13,7 +13,9 @@ into their endpoint instead, since `gh api` does not accept `--repo`.
 
 Allowed subcommands:
 
-- `pr view` (read-only; `--comments`, `--json`; optional PR number, or omit to target the current branch's PR)
+- `pr view` (read-only; `--comments`, `--json`; the PR number is
+  optional — when omitted, gh resolves the current branch's PR because
+  the tool executes inside the workspace repository)
 - `pr checks` (read-only; `--json`; optional PR number)
 - `run list` (read-only; `--workflow`, `--branch`, `--status`, `--event`, `--limit`, `--json`)
 - `run view` (read-only; run ID positional; `--log`, `--log-failed`, `--job`, `--attempt`, `--json`)

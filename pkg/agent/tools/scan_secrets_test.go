@@ -202,8 +202,12 @@ func TestRunGit_HostileRepoNeutralized(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x\n"), 0o644))
 
 	// Control: raw git (host environment) fires the clean filter.
+	// Repo-location variables are scrubbed so the raw controls cannot
+	// operate on a caller-owned index instead of the fixture repository,
+	// while the fixture's own hostile config still applies.
 	raw := exec.Command("git", "add", "a.txt")
 	raw.Dir = dir
+	raw.Env = rawGitControlEnv()
 	_ = raw.Run()
 	marker := filepath.Join(dir, "pwned")
 	if _, err := os.Stat(marker); os.IsNotExist(err) {
@@ -212,6 +216,7 @@ func TestRunGit_HostileRepoNeutralized(t *testing.T) {
 	_ = os.Remove(marker)
 	rawReset := exec.Command("git", "update-index", "--force-remove", "a.txt")
 	rawReset.Dir = dir
+	rawReset.Env = rawGitControlEnv()
 	_ = rawReset.Run()
 
 	// Neutralized: runGit must not fire the sink...
@@ -225,4 +230,24 @@ func TestRunGit_HostileRepoNeutralized(t *testing.T) {
 	out, err := runGit(ctx, dir, "rev-parse", "--is-inside-work-tree")
 	require.NoError(t, err)
 	require.Equal(t, "true", strings.TrimSpace(out))
+}
+
+// rawGitControlEnv returns the environment for raw-git controls in
+// hostile-repo tests: the host environment minus the repository-location
+// variables (GIT_DIR/GIT_WORK_TREE/GIT_COMMON_DIR/GIT_INDEX_FILE and
+// friends), so the controls cannot be redirected to a caller-owned
+// index or repository while the fixture's own config still applies.
+func rawGitControlEnv() []string {
+	keep := make([]string, 0, len(os.Environ()))
+	for _, kv := range os.Environ() {
+		key, _, _ := strings.Cut(kv, "=")
+		switch key {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR",
+			"GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+			"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE":
+			continue
+		}
+		keep = append(keep, kv)
+	}
+	return keep
 }

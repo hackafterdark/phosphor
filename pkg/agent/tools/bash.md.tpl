@@ -78,9 +78,9 @@ These rules apply whenever creating or updating commit messages, PR titles, or P
   while that tool is available: the mediated tool is pinned to the
   workspace repository and runs host-side with the host's credential.
 {{ end }}- Only use `bash` for git/gh when the operation is explicitly
-  unsupported by the mediated tools (e.g., `git clone`, `gh api`,
-  `git submodule`), and explain why before requesting
-  `sandbox="escalate"`.
+  unsupported by the mediated {{ if and .GitTooling .GhTooling }}tools (e.g., `git clone`, `gh api`, `git submodule`){{ else if .GitTooling }}tool (e.g., `git clone`, `git submodule`){{ else }}tool (e.g., `gh api`){{ end }},
+  and explain why. Keep the fallback sandboxed; request escalation only
+  after the sandboxed attempt is denied.
 - If a mediated tool reports an operation as blocked by security
   policy, do NOT retry that command through `bash` or escalation;
   resolve the issue or inform the user.

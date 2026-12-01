@@ -59,6 +59,20 @@ func TestRawGitGhBypass(t *testing.T) {
 		{command: "digit git commit", gitTooling: true, wantGate: false},
 		// A computed program name is not provably git/gh.
 		{command: "$TOOL commit -m msg", gitTooling: true, wantGate: false},
+		// Wrapped and path-qualified programs resolve before classifying.
+		{command: "command git status", gitTooling: true, wantGate: false},
+		{command: "command git commit -m msg", gitTooling: true, wantGate: true},
+		{command: "env git push", gitTooling: true, wantGate: true},
+		{command: "env FOO=bar git status", gitTooling: true, wantGate: false},
+		{command: "/usr/bin/git commit -m msg", gitTooling: true, wantGate: true},
+		{command: "/usr/bin/gh pr view 1", ghTooling: true, wantGate: false},
+		{command: "timeout 5 git push", gitTooling: true, wantGate: true},
+		// Shell wrappers can execute git/gh hidden in quoted arguments;
+		// the classifier cannot inspect the script, so it gates.
+		{command: `bash -c "git push origin main"`, gitTooling: true, wantGate: true},
+		{command: `bash -c "git status"`, gitTooling: true, wantGate: true},
+		{command: `bash -c "echo hello"`, gitTooling: true, wantGate: false},
+		{command: `eval "git push"`, gitTooling: true, wantGate: true},
 	} {
 		gate, reason := rawGitGhBypass(tc.command, t.TempDir(), tc.gitTooling, tc.ghTooling)
 		require.Equal(t, tc.wantGate, gate, tc.command)

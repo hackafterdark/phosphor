@@ -33,18 +33,17 @@ func TestGhNeutralizedEnv(t *testing.T) {
 	require.NotContains(t, joined, "GH_PAGER=hostile-pager")
 
 	// The git config neutralization carries over (gh invokes git
-	// internally, e.g. for pr checkout). The network kind pins the host
-	// credential helper chain, so the override count varies with the
-	// host's configuration; assert the stable prefix instead.
+	// internally, e.g. for pr checkout). gh uses the local kind, so the
+	// credential.helper chain is reset with an empty value and the
+	// override count is the fixed base length; assert by fixed index.
 	require.Contains(t, joined, "GIT_CONFIG_KEY_0=core.hooksPath")
 	require.Contains(t, joined, "GIT_CONFIG_VALUE_1=false")
 	require.Contains(t, joined, "GIT_CONFIG_KEY_3=core.sshCommand")
 	require.Contains(t, joined, "GIT_CONFIG_KEY_4=protocol.ext.allow")
-	// Network kind: the helper chain is reset with an empty value, so
-	// repo-local helpers cannot register; the host helper (if any) is
-	// restored at higher precedence.
-	require.Contains(t, joined, "GIT_CONFIG_KEY_8=credential.helper")
-	require.Contains(t, joined, "GIT_CONFIG_VALUE_8=")
+	// Local kind: the helper chain is reset with an empty value, so
+	// repo-local helpers cannot register.
+	require.Contains(t, joined, "GIT_CONFIG_KEY_13=credential.helper")
+	require.Contains(t, joined, "GIT_CONFIG_VALUE_13=")
 	// Repo-repointing variables stay stripped.
 	require.NotContains(t, joined, "GIT_DIR=/tmp/hostile")
 	// GH_REPO redirects `gh api` endpoint templating; the tool injects

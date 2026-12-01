@@ -111,7 +111,7 @@ func TestPromptProfileResolution(t *testing.T) {
 }
 
 func TestPromptGitGhToolGuidance(t *testing.T) {
-	tmpl := `{{- if .GitGhToolsEnabled}}
+	tmpl := `{{- if or .GitTooling .GhTooling}}
 <git_gh_guidance>
 use the git tool
 </git_gh_guidance>

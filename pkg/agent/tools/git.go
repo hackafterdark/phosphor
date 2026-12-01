@@ -1032,6 +1032,7 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 			// Push policy: force flags are unreachable (allowlist);
 			// default-branch pushes and workflow-touching pushes are
 			// gated even in yolo mode.
+			var pushSource, pushSourceID string
 			if params.Subcommand == "push" {
 				branch, err := pushTargetBranch(ctx, absWorkingDir, argv)
 				if err != nil {
@@ -1041,8 +1042,17 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 				if err != nil {
 					return fantasy.NewTextErrorResponse(err.Error()), nil
 				}
+				// Pin the source to one commit ID. The gates scan exactly
+				// these commits and the post-approval check below re-verifies
+				// the same ID, so a branch that advances while approval is
+				// pending cannot transmit commits the gates never scanned.
+				sourceID, err := resolveSourceCommit(ctx, absWorkingDir, source)
+				if err != nil {
+					return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
+				}
+				pushSource, pushSourceID = source, sourceID
 				def := defaultBranch(ctx, absWorkingDir)
-				if gitPushGateTier(tier, branch, def, pushTouchesWorkflows(ctx, absWorkingDir, source, def), pushPolicy) {
+				if gitPushGateTier(tier, branch, def, pushTouchesWorkflows(ctx, absWorkingDir, sourceID, def), pushPolicy) {
 					tier = gitTierGated
 				}
 				span.SetAttributes(attribute.String("phosphor.git.push_target", branch))
@@ -1054,7 +1064,7 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 				// the gate.
 				gateArgs := []string{"log", "-p"}
 				if base := pushDiffBase(ctx, absWorkingDir, branch, def); base != "" {
-					gateArgs = append(gateArgs, base+".."+source)
+					gateArgs = append(gateArgs, base+".."+sourceID)
 				}
 				if err := gitSecretGate(ctx, absWorkingDir, policy, gateArgs...); err != nil {
 					return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
@@ -1097,6 +1107,15 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 				}
 				if !granted {
 					return NewPermissionDeniedResponse(), nil
+				}
+			}
+
+			// TOCTOU check: if the push source advanced while approval was
+			// pending, the gates evaluated commits this push would no longer
+			// transmit. Fail closed instead of pushing unscanned commits.
+			if pushSourceID != "" {
+				if err := verifyPushSourceUnchanged(ctx, absWorkingDir, pushSource, pushSourceID); err != nil {
+					return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
 				}
 			}
 
@@ -1225,6 +1244,41 @@ func commitIncludesUnstaged(args []string) bool {
 		}
 	}
 	return false
+}
+
+// resolveSourceCommit resolves a push source ref to its commit ID.
+// Pinning the gates to the resolved ID (instead of the branch name) means
+// the secret and workflow checks cover exactly the commits the push will
+// transmit, even if the branch later advances.
+func resolveSourceCommit(ctx context.Context, dir, source string) (string, error) {
+	out, code, err := gitExec(ctx, dir, 10*time.Second, "rev-parse", "--verify", "--quiet", source)
+	if err != nil || code != 0 {
+		return "", fmt.Errorf("push source %q does not resolve to a commit", source)
+	}
+	id := strings.TrimSpace(out)
+	if id == "" {
+		return "", fmt.Errorf("push source %q does not resolve to a commit", source)
+	}
+	return id, nil
+}
+
+// verifyPushSourceUnchanged fails closed when the push source ref no
+// longer resolves to the pinned commit: the branch advanced after the
+// gates ran (e.g. while approval was pending), so the pending push would
+// transmit commits the secret and workflow gates never scanned. Retry
+// after the approval prompt: the second pass re-runs the gates against
+// the new state.
+func verifyPushSourceUnchanged(ctx context.Context, dir, source, pinnedID string) error {
+	id, err := resolveSourceCommit(ctx, dir, source)
+	if err != nil {
+		return gitBoundaryErrorf("push source %q no longer resolves: %v", source, err)
+	}
+	if id != pinnedID {
+		return gitBoundaryErrorf(
+			"push source %q advanced while the push was pending (gates evaluated %s, current tip %s); re-issued, the gates will be re-run against the new commits",
+			source, pinnedID, id)
+	}
+	return nil
 }
 
 // pushDiffBase resolves the base reference for scanning outgoing commits:
