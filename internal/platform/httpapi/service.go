@@ -146,6 +146,16 @@ func (s *Service) Start(ctx context.Context) error {
 		)
 	}
 
+	// Arm the daemon idle-shutdown timer only when no persistent
+	// listener is active. The OpenAI API (and cron, which cannot run
+	// without a workspace) are the only reasons a daemon with zero
+	// clients must stay resident; with the OpenAI API disabled the
+	// daemon exists solely to serve client-server workspaces and should
+	// reap itself if spawned but never used.
+	if !openaiCfg.enabled {
+		s.srv.Backend().SetIdleShutdown(backend.DefaultIdleShutdown)
+	}
+
 	if s.cfgStore != nil {
 		cfg := s.cfgStore.Config()
 		if s.logger != nil {

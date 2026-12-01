@@ -358,4 +358,11 @@ func shutdownServer(t *testing.T, socketPath string) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+
+	// The graceful shutdown did not take effect (the server may be
+	// wedged in the very race this test exercises, or the request
+	// never landed). The daemon is detached by design, so nothing
+	// else will reap it; force-kill any process still bound to this
+	// test's unique socket path so it cannot linger as an orphan.
+	forceKillServer(socketPath)
 }

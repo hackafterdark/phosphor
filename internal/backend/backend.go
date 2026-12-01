@@ -43,6 +43,14 @@ var (
 // released. Exposed as a package variable so tests can shorten it.
 var DefaultCreateGrace = 30 * time.Second
 
+// DefaultIdleShutdown is the grace window after which a daemon with no
+// active workspaces shuts itself down. It guards against the leak where
+// a client spawns the detached daemon and then exits before registering
+// any workspace, leaving the daemon idle forever. Disabled (0) by
+// default; callers arm it explicitly via [Backend.SetIdleShutdown] only
+// when no persistent listener (e.g. the OpenAI API) is active.
+var DefaultIdleShutdown = 60 * time.Second
+
 // ShutdownFunc is called when the backend needs to trigger a server
 // shutdown (e.g. when the last workspace is removed).
 type ShutdownFunc func()
@@ -73,6 +81,15 @@ type Backend struct {
 	ctx         context.Context
 	shutdownFn  ShutdownFunc
 	createGrace time.Duration
+
+	// idleShutdown is the grace window after which a daemon with no
+	// active workspaces shuts itself down. Zero disables the timer.
+	idleShutdown time.Duration
+	// idleTimer is non-nil iff the idle-shutdown timer is armed. It is
+	// cancelled the moment any workspace is created and never re-armed
+	// once the daemon has served a client (teardown already shuts down
+	// on the last workspace release).
+	idleTimer *time.Timer
 }
 
 // clientState tracks one client's claim on a workspace.
@@ -254,6 +271,61 @@ func (b *Backend) SetCreateGrace(d time.Duration) {
 	b.createGrace = d
 }
 
+// SetIdleShutdown arms a self-shutdown timer for the daemon. If the
+// backend still has zero active workspaces after d elapses, it invokes
+// the shutdown hook (graceful server shutdown). Calling this does not
+// affect daemons that host persistent listeners; callers should only
+// arm it when no such listener is active. d <= 0 disables the timer.
+//
+// The timer is cancelled as soon as any workspace is created
+// ([Backend.cancelIdleTimer]), so a daemon that has actually served a
+// client is never reaped by it.
+func (b *Backend) SetIdleShutdown(d time.Duration) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.idleShutdown = d
+	if d <= 0 || b.idleTimer != nil {
+		return
+	}
+	b.idleTimer = time.AfterFunc(d, b.idleFired)
+}
+
+// idleFired is the body of the idle-shutdown timer. It shuts the server
+// down only if no workspace has been registered in the meantime.
+func (b *Backend) idleFired() {
+	b.mu.Lock()
+	b.idleTimer = nil
+	if b.workspaces.Len() != 0 {
+		b.mu.Unlock()
+		return
+	}
+	fn := b.shutdownFn
+	b.mu.Unlock()
+	if fn != nil {
+		slog.Info("Daemon idle with no active workspaces, shutting down server...")
+		fn()
+	}
+}
+
+// cancelIdleTimer disarms the idle-shutdown timer, if armed. It is
+// called on the first workspace registration so a daemon that has begun
+// serving a client is never idle-reaped.
+func (b *Backend) cancelIdleTimer() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.cancelIdleTimerLocked()
+}
+
+// cancelIdleTimerLocked cancels the idle timer with [Backend.mu] already
+// held. It is called from [CreateWorkspace] while the backend lock is
+// held to register a client.
+func (b *Backend) cancelIdleTimerLocked() {
+	if b.idleTimer != nil {
+		b.idleTimer.Stop()
+		b.idleTimer = nil
+	}
+}
+
 // GetWorkspace retrieves a workspace by ID.
 func (b *Backend) GetWorkspace(id string) (*Workspace, error) {
 	ws, ok := b.workspaces.Get(id)
@@ -305,6 +377,7 @@ func (b *Backend) CreateWorkspace(args proto.Workspace) (*Workspace, proto.Works
 			// here is b.mu -> ws.clientsMu.
 			logFirstWinsMismatch(ws, args)
 			b.registerClient(ws, clientID)
+			b.cancelIdleTimerLocked()
 			b.mu.Unlock()
 			return ws, workspaceToProto(ws), nil
 		}
@@ -376,6 +449,7 @@ func (b *Backend) CreateWorkspace(args proto.Workspace) (*Workspace, proto.Works
 			// is b.mu -> ws.clientsMu.
 			logFirstWinsMismatch(existing, args)
 			b.registerClient(existing, clientID)
+			b.cancelIdleTimerLocked()
 			b.mu.Unlock()
 			ws.invokeShutdown()
 			return existing, workspaceToProto(existing), nil
@@ -388,6 +462,7 @@ func (b *Backend) CreateWorkspace(args proto.Workspace) (*Workspace, proto.Works
 	// b.mu so the workspace is observable with its claim from the
 	// moment it appears in the index.
 	b.registerClient(ws, clientID)
+	b.cancelIdleTimerLocked()
 	b.mu.Unlock()
 
 	if args.Version != "" && args.Version != version.Version {
