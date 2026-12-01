@@ -202,3 +202,22 @@ func TestSeatbeltProfileNoDenyReadRulesWhenEmpty(t *testing.T) {
 	profile := seatbeltProfile(seatbeltTestSpec())
 	require.NotContains(t, profile, "(deny file-read*")
 }
+
+func TestSeatbeltProfileDeniesGitMetadataWrites(t *testing.T) {
+	t.Parallel()
+
+	// Repository metadata stays unwritable even inside the workspace:
+	// .git/config and .git/hooks execute on the next git invocation, so
+	// arbitrary scripts must not be able to mutate them. Seatbelt deny
+	// rules win over the workspace allow grant.
+	profile := seatbeltProfile(seatbeltTestSpec())
+	writes := writeRules(t, profile)
+	require.Contains(t, writes, `(deny file-write* (subpath "/Users/dev/ws/.git")`)
+}
+
+func TestSeatbeltProfileNoGitDenyWithoutWorkspace(t *testing.T) {
+	t.Parallel()
+
+	profile := seatbeltProfile(Spec{})
+	require.NotContains(t, profile, `(deny file-write* (subpath ""`)
+}

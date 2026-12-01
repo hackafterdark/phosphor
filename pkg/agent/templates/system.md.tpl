@@ -190,6 +190,27 @@ Memory files store commands, preferences, and codebase info. Update them when yo
 - When making multiple independent bash calls, send them in a single message with multiple tool calls for parallel execution
 - Summarize tool output for user (they don't see it)
 - Never use `curl` through the bash tool it is not allowed use the fetch tool instead.
+{{- if or .GitTooling .GhTooling }}
+{{- if .GitTooling }}
+- Use the dedicated `git` tool for all git operations instead of `bash`.
+  Do NOT run `git` commands through `bash` while that tool is available:
+  the mediated tool performs repo-pinned host-side authentication
+  without breaking the sandbox.
+{{- end }}
+{{- if .GhTooling }}
+- Use the dedicated `gh` tool for all GitHub operations instead of
+  `bash`. Do NOT run `gh` commands through `bash` while that tool is
+  available: the mediated tool is pinned to the workspace repository and
+  runs host-side with the host's credential.
+{{- end }}
+- Only use `bash` for git/gh when the operation is explicitly unsupported
+  by the mediated tools (e.g., `git clone`, `gh api`, `git submodule`),
+  and explain why. Keep the fallback sandboxed; request escalation only
+  after the sandboxed attempt is denied.
+- If a mediated tool reports an operation as blocked by security policy,
+  do NOT retry that command through `bash` or escalation; resolve the
+  issue or inform the user.
+{{- end }}
 - Only use the tools you know exist.
 
 <bash_commands>

@@ -56,7 +56,9 @@ The `tools` section configures per-tool security posture:
       "allow_raw_ips": false
     },
     "ls": { "max_depth": 10, "max_items": 500 },
-    "grep": { "timeout": 10000000000 }
+    "grep": { "timeout": 10000000000 },
+    "git": { "push_policy": "prompt" },
+    "gh": { "token_env": "PHOSPHOR_GH_TOKEN" }
   }
 }
 ```
@@ -100,6 +102,21 @@ The `tools` section configures per-tool security posture:
 | `ls.max_depth` | int | Maximum directory traversal depth |
 | `ls.max_items` | int | Maximum items returned |
 | `grep.timeout` | int | Timeout in nanoseconds |
+
+### `tools.git` / `tools.gh`
+
+The mediated `git` and `gh` tools run host-side with credentials while the
+model stays blind to secrets. See
+[Mediated git and gh tools](../tools/GIT_GH_MEDIATION.md) for the full
+behavior (repo pinning, approval tiers, secret gates).
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `git.push_policy` | string | Approval posture for `git push`: `"prompt"` (default, always interactive, fails closed headless) or `"feature_branches"` (unattended pushes to non-default branches allowed). Operator-floored: a workspace config can only tighten this, never widen it. |
+| `gh.token_env` | string | Name of an environment variable holding a repo-scoped fine-grained PAT, injected as `GH_TOKEN` into host-side `gh` calls (`GITHUB_TOKEN` is stripped). The value lives in the environment, never in the config file, and is never logged or returned to the model. |
+
+Both tools are registered only for trusted workspaces; `gh` additionally
+requires the `gh` CLI on `PATH`.
 
 ## Disabled Tools
 

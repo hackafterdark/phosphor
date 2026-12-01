@@ -5,14 +5,15 @@ import (
 	_ "embed"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"charm.land/fantasy"
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 	"github.com/hackafterdark/phosphor/internal/filepathext"
 	"github.com/hackafterdark/phosphor/internal/fsext"
+	"github.com/hackafterdark/phosphor/internal/gitenv"
 	"github.com/hackafterdark/phosphor/pkg/egress"
 	"github.com/hackafterdark/phosphor/pkg/otel"
 	"github.com/zricethezav/gitleaks/v8/report"
@@ -541,11 +542,15 @@ func gitPathSpec(repoRoot, searchPath string) string {
 }
 
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	out, err := cmd.Output()
+	// Shared neutralization policy: hostile repo config cannot execute
+	// code, spawn transports, or apply textconv/external-diff drivers
+	// against our history scan.
+	out, code, err := gitenv.Run(ctx, dir, 30*time.Second, 0, args...)
 	if err != nil {
 		return "", err
 	}
-	return string(out), nil
+	if code != 0 {
+		return "", fmt.Errorf("git %v exited with code %d", args, code)
+	}
+	return out, nil
 }

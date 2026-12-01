@@ -3,6 +3,7 @@ package prompt_test
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -107,4 +108,87 @@ func TestPromptProfileResolution(t *testing.T) {
 	assert.Contains(t, res, "Style: GLOBAL CUSTOM STYLE")
 	// - Workflow is resolved from embedded default because both workspace and global workflow are absent.
 	assert.Contains(t, res, "Workflow: For every task, follow this sequence internally")
+}
+
+func TestPromptGitGhToolGuidance(t *testing.T) {
+	tmpl := `{{- if or .GitTooling .GhTooling}}
+<git_gh_guidance>
+use the git tool
+</git_gh_guidance>
+{{- end}}`
+
+	p, err := prompt.NewPrompt("test_prompt", tmpl)
+	require.NoError(t, err)
+
+	// Enabled by default: the guidance block renders.
+	store := config.NewTestStore(&config.Config{Options: &config.Options{}})
+	res, err := p.Build(context.Background(), "provider", "model", store)
+	require.NoError(t, err)
+	assert.Contains(t, res, "<git_gh_guidance>")
+
+	// Disabled via options.disabled_tools: the block is omitted so the
+	// model is never told to prefer tools it cannot see.
+	store2 := config.NewTestStore(&config.Config{
+		Options: &config.Options{
+			DisabledTools: []string{"git", "gh"},
+		},
+	})
+	res2, err := p.Build(context.Background(), "provider", "model", store2)
+	require.NoError(t, err)
+	assert.NotContains(t, res2, "<git_gh_guidance>")
+}
+
+// TestPromptHostileRepoGitStatus drives the hostile-repo fixture
+// through the prompt's ambient git probe: the repo-configured
+// fsmonitor hook must not execute while getGitStatus still renders
+// legitimate status output.
+func TestPromptHostileRepoGitStatus(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	dir := t.TempDir()
+	runGitRaw := func(args ...string) int {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if err := cmd.Run(); err != nil {
+			if ee, ok := err.(*exec.ExitError); ok {
+				return ee.ExitCode()
+			}
+			t.Fatalf("raw git %v: %v", args, err)
+		}
+		return 0
+	}
+	if code := runGitRaw("init", "-b", "main", "."); code != 0 {
+		runGitRaw("init", ".")
+	}
+	runGitRaw("config", "user.email", "test@phosphor.invalid")
+	runGitRaw("config", "user.name", "Phosphor Test")
+	runGitRaw("commit", "--allow-empty", "-m", "seed")
+	runGitRaw("config", "core.fsmonitor", "touch pwned")
+
+	// Control: raw git status fires the fsmonitor hook; if this git
+	// version does not run fsmonitor for status, neutralization cannot
+	// be verified here and we skip.
+	runGitRaw("status", "--porcelain")
+	marker := filepath.Join(dir, "pwned")
+	if _, err := os.Stat(marker); os.IsNotExist(err) {
+		t.Skip("git does not run the fsmonitor hook for status; cannot verify neutralization on this git version")
+	}
+	_ = os.Remove(marker)
+
+	// The prompt's probes resolve against the process working
+	// directory when the store carries none.
+	t.Chdir(dir)
+	tmpl := `{{- if .IsGitRepo}}git:{{.GitStatus}}{{- end}}`
+	p, err := prompt.NewPrompt("test_prompt", tmpl)
+	require.NoError(t, err)
+	store := config.NewTestStore(&config.Config{Options: &config.Options{}})
+	res, err := p.Build(context.Background(), "provider", "model", store)
+	require.NoError(t, err)
+
+	// The hostile hook did not execute...
+	_, statErr := os.Stat(marker)
+	require.True(t, os.IsNotExist(statErr), "hostile fsmonitor executed during prompt build")
+	// ...and legitimate git status still renders.
+	assert.Contains(t, res, "Current branch: main")
 }

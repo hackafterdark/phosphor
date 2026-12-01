@@ -65,6 +65,28 @@ These rules apply whenever creating or updating commit messages, PR titles, or P
 - Good: "Improve color name lookup performance while keeping startup fast"
 </git_message_quality>
 
+{{- if or .GitTooling .GhTooling }}
+<repo_tooling>
+# Mediated git/gh tools
+
+{{ if .GitTooling }}- Use the dedicated `git` tool for all git operations
+  instead of `bash`. Do NOT run `git` commands through `bash` while that
+  tool is available: the mediated tool performs repo-pinned host-side
+  authentication without breaking the sandbox.
+{{ end }}{{ if .GhTooling }}- Use the dedicated `gh` tool for all GitHub
+  operations instead of `bash`. Do NOT run `gh` commands through `bash`
+  while that tool is available: the mediated tool is pinned to the
+  workspace repository and runs host-side with the host's credential.
+{{ end }}- Only use `bash` for git/gh when the operation is explicitly
+  unsupported by the mediated {{ if and .GitTooling .GhTooling }}tools (e.g., `git clone`, `gh api`, `git submodule`){{ else if .GitTooling }}tool (e.g., `git clone`, `git submodule`){{ else }}tool (e.g., `gh api`){{ end }},
+  and explain why. Keep the fallback sandboxed; request escalation only
+  after the sandboxed attempt is denied.
+- If a mediated tool reports an operation as blocked by security
+  policy, do NOT retry that command through `bash` or escalation;
+  resolve the issue or inform the user.
+</repo_tooling>
+{{- end }}
+{{- if not .GitTooling }}
 <commit_messages>
 Commit messages are for future readers scanning history. Before committing:
 
@@ -123,7 +145,9 @@ Co-Authored-By: Phosphor <phosphor@charm.land>
 
 Notes: Use "git commit -am" when possible, don't stage unrelated files, NEVER update config, don't push, no -i flags, no empty commits, return empty response, when rebasing always use -m.
 </git_commits>
+{{- end }}
 
+{{- if not .GhTooling }}
 <pull_requests>
 {{ if .GhAvailable -}}
    Use the `gh` command for ALL GitHub tasks.
@@ -177,6 +201,7 @@ Important:
 - Return empty response - user sees gh output
 - Never update git config
 </pull_requests>
+{{- end }}
 
 <examples>
 Good: pytest /foo/bar/tests

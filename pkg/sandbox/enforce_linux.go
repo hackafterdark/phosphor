@@ -123,6 +123,19 @@ func applyRLimits(net netPolicy) error {
 // enforceLandlock applies NO_NEW_PRIVS, the seccomp denylist, and Landlock
 // path rules to the calling process. Landlock is applied last so a failed
 // probe never leaves a half-restricted caller.
+//
+// Repository metadata (.git) cannot be denied in-kernel here: Landlock is
+// strictly allowlist-only, and the workspace root is granted recursively
+// read-write, so there is no way to carve a deny hole for the .git
+// subpath the way the macOS Seatbelt profile does with an explicit
+// (deny file-write* (subpath .../.git)) rule. On Linux the .git fence is
+// enforced at the interpreter layer (pathguard ProtectedWriteBlocked and
+// CommandWriteBlocked refuse .git writes before exec), and the primary
+// defense against .git/config tampering executing code is the host-side
+// config neutralization in internal/gitenv, which runs every Phosphor
+// git invocation with repo config overrides stripped. Scripts that
+// mutate .git from inside a confined Linux child are caught by the
+// interpreter fence; the kernel layer stays coarse on this platform.
 func enforceLandlock(ro, rw []string, net netPolicy) error {
 	if err := applyRLimits(net); err != nil {
 		return err

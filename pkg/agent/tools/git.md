@@ -1,0 +1,69 @@
+Run git commands on the repository in the current workspace.
+
+The `git` tool is host-mediated: arguments are validated against a strict
+subcommand and flag allowlist, hostile repo-local git config is neutralized
+on every invocation, and operations are pinned to the repository's `origin`
+remote. The agent can never target another repository, force-push, or read
+credentials directly.
+
+Allowed subcommands: status, log, diff, show, blame, ls-files, ls-tree,
+shortlog, branch, remote, tag, rev-parse, add, commit, restore, checkout,
+stash, fetch, pull, push, merge, rebase, reset, clean, and init.
+
+Greenfield workspaces: if the workspace is not yet a git repository, only
+`git init` is allowed (scoped strictly to the workspace root; `--bare`,
+`--separate-git-dir`, `--template`, and path arguments are rejected).
+Initializing unlocks local operations; `push`, `pull`, and `fetch` stay
+disabled until the user configures an `origin` remote, and the first use of
+a new or changed `origin` URL always requires explicit user approval (the
+repository pin). `git clone` is not supported.
+
+Argument contract:
+- `subcommand` is the git subcommand to run; `args` carries its flags and
+  positional arguments as a JSON array (no shell syntax — no chaining,
+  substitution, or redirection is possible). `args` must contain only
+  flags/arguments and must never repeat the subcommand: run status with
+  short output as `{"subcommand": "status", "args": ["--short"]}`, never
+  `{"subcommand": "status", "args": ["status"]}`.
+- For `diff` and `log`, positional arguments are revisions; to restrict the
+  command to file paths, pass `--` and then the paths.
+- Value flags also accept the `--flag=value` and attached short forms
+  (`-n10` for `-n 10`), and `log`/`shortlog` accept the `-<number>` count
+  shorthand (`-5` for the last five commits). Pickaxe searches (`-S`, `-G`)
+  are allowed on `log` and `diff`.
+- `add` takes file paths only; `checkout` without `-b` takes file paths only
+  after `--`. `checkout -b <branch>` creates and switches to a new branch.
+- `push`, `pull`, and `fetch` accept at most the remote name `origin` plus
+  refspecs; remote URLs and arbitrary remote names are rejected. `push`
+  accepts at most one refspec and no `--tags`, so the push policy always
+  classifies the single destination Git will update. Refspecs must be
+  plain refs: `@{u}`, `HEAD@{0}`, ancestry paths (`^`, `..`), and
+  wildcards are rejected so the secret and workflow gates always scan
+  exactly what the push transmits.
+
+Approval tiers:
+- Read-only commands (status, log, diff, show, blame, ls-files, ls-tree,
+  shortlog, branch listing, remote, tag listing, rev-parse, fetch dry-run)
+  run without a prompt.
+- Local commands (add, commit, branch creation, checkout -b, stash, tag,
+  fetch, init) follow the normal permission policy and auto-approve in yolo
+  mode.
+- High-impact commands (push to the default branch, pushes touching
+  .github/workflows/, merge, rebase, pull, reset, clean, restore,
+  destructive checkout) always require explicit approval, even in yolo
+  mode, and are denied in headless runs.
+
+Push approval policy (`tools.git.push_policy`, default `prompt`):
+- `prompt`: every `push` requires interactive approval; headless runs
+  are denied.
+- `feature_branches`: a clean push to a known non-default branch is
+  eligible for the normal permission shortcuts (YOLO mode and allowlists
+  can approve it; headless runs then proceed without a prompt). It is
+  not auto-approved in general: the normal permission service is still
+  consulted and may prompt. The origin pin need not have been
+  established at startup — an origin approved later is also eligible.
+  Pushes to the default branch, pushes to an unresolvable default
+  branch, and pushes touching `.github/workflows/` stay gated in both
+  modes, and force pushes and secret-gate hits stay blocked.
+
+Force pushes (`--force`, `-f`, `--force-with-lease`) are not supported.

@@ -8,25 +8,46 @@
       "glob",
       "grep",
       "workspace_search",
+      "semantic_search",
       "structural_search",
       "lsp_diagnostics",
       "lsp_references",
+      "lsp_restart",
       "todos",
       "scan_secrets",
+      "agent",
+      "fetch",
+      "download",
+      "agentic_fetch",
+      "sourcegraph",
+      "web_fetch",
+      "web_search",
+      "tool_search",
+      "memory",
+      "memory_search",
+      "memory_read",
+      "phosphor_info",
+      "phosphor_logs",
+      "phosphor_docs",
+      "job_output",
+      "job_kill",
       "edit",
       "multiedit",
       "append",
-      "write"
-    ],
-    "allow_commands": [
+      "write",
       "git",
       "gh",
+      "bash"
+    ],
+    "allow_commands": [
       "go build",
       "go test",
       "go vet",
       "go mod",
+      "go generate",
       "gofumpt",
-      "golangci-lint"
+      "golangci-lint",
+      "gofmt"
     ]
   }
 }

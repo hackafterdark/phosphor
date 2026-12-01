@@ -680,17 +680,17 @@ func captureDebugLogs(t *testing.T) *syncBuffer {
 // machine's real config.
 func xdgIsolated(t *testing.T) {
 	t.Helper()
-	// Register before any t.TempDir(): cleanups run LIFO, so the
-	// wait must be registered first to run last. Windows sandbox
-	// pre-warm crawls grants in the background and memoizes them
-	// under XDG_CACHE_HOME; without the wait, the memo write races
-	// the temp-dir cleanup and RemoveAll fails with "directory is
-	// not empty".
-	t.Cleanup(sandbox.WaitPreWarm)
+	// Register after the t.TempDir() calls: cleanups run LIFO, so the
+	// wait must be registered last to run first — before any temp dir
+	// is removed. Windows sandbox pre-warm crawls grants in the
+	// background and memoizes them under XDG_CACHE_HOME; without the
+	// wait the memo write races the temp-dir cleanup and RemoveAll
+	// fails with "directory is not empty".
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Cleanup(sandbox.WaitPreWarm)
 }
 
 // TestFirstWinsMismatch_LogsOnFlagDifferences verifies that the

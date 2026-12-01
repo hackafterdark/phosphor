@@ -81,6 +81,8 @@ type bashDescriptionData struct {
 	ModelID         string
 	RgAvailable     bool
 	GhAvailable     bool
+	GitTooling      bool
+	GhTooling       bool
 	WorkspaceRoot   string
 	SandboxMode     string
 }
@@ -313,7 +315,7 @@ func appendSandboxGuidance(stdout string, exitCode int, sandboxActive, escalated
 	return stdout + "\n\n" + sandboxDenialGuidance
 }
 
-func bashDescription(workspaceRoot string, cfg config.ToolBash, attribution *config.Attribution, modelID string) string {
+func bashDescription(workspaceRoot string, cfg config.ToolBash, attribution *config.Attribution, modelID string, gitTooling, ghTooling bool) string {
 	bannedCommandsStr := strings.Join(effectiveBannedCommands(cfg), ", ")
 	var attr config.Attribution
 	if attribution != nil {
@@ -327,6 +329,8 @@ func bashDescription(workspaceRoot string, cfg config.ToolBash, attribution *con
 		ModelID:         modelID,
 		RgAvailable:     getRg() != "",
 		GhAvailable:     ghAvailable,
+		GitTooling:      gitTooling,
+		GhTooling:       ghTooling,
 		WorkspaceRoot:   workspaceRoot,
 		SandboxMode:     cfg.BashSandboxMode(),
 	}); err != nil {
@@ -411,10 +415,10 @@ func blockFuncs(ctx context.Context, cfg config.ToolBash) []shell.BlockFunc {
 	return funcs
 }
 
-func NewBashTool(permissions permission.Service, workingDir string, bashCfg config.ToolBash, attribution *config.Attribution, modelID string, policy *Policy) fantasy.AgentTool {
+func NewBashTool(permissions permission.Service, workingDir string, bashCfg config.ToolBash, attribution *config.Attribution, modelID string, policy *Policy, gitTooling, ghTooling bool) fantasy.AgentTool {
 	return fantasy.NewAgentTool(
 		BashToolName,
-		string(bashDescription(workingDir, bashCfg, attribution, modelID)),
+		string(bashDescription(workingDir, bashCfg, attribution, modelID, gitTooling, ghTooling)),
 		func(ctx context.Context, params BashParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			ctx, span := otel.StartSpan(ctx, "execute_tool bash")
 			defer span.End()
@@ -482,7 +486,35 @@ func NewBashTool(permissions permission.Service, workingDir string, bashCfg conf
 			if sessionID == "" {
 				return fantasy.ToolResponse{}, fmt.Errorf("session ID is required for executing shell command")
 			}
-			if !isSafeReadOnly {
+			// Tool-aware git/gh tiering: with the mediated git/gh tools
+			// registered, raw repo-mutating or credential-touching
+			// invocations in bash route through BypassShortcuts so YOLO
+			// mode, allowlists, and hook pre-approvals cannot grant them
+			// headless. Read-only subcommands stay on the ordinary path.
+			gated, gateReason := rawGitGhBypass(params.Command, execWorkingDir, gitTooling, ghTooling)
+			if gated {
+				span.SetAttributes(attribute.Bool("phosphor.security.raw_git_gh_gated", true))
+				p, err := permissions.BypassShortcuts(
+					ctx,
+					permission.CreatePermissionRequest{
+						SessionID:   sessionID,
+						Path:        execWorkingDir,
+						ToolCallID:  call.ID,
+						ToolName:    BashToolName,
+						Action:      "execute",
+						Description: fmt.Sprintf("Run raw %s in the shell (%s); prefer the mediated git/gh tool: %s", gateReason, gateReason, params.Command),
+						Params:      BashPermissionsParams(params),
+					},
+				)
+				if err != nil {
+					return fantasy.ToolResponse{}, err
+				}
+				if !p {
+					span.SetAttributes(attribute.Bool("phosphor.security.raw_git_gh_denied", true))
+					slog.Warn("Raw git/gh shell command denied", "reason", gateReason, "command", params.Command)
+					return NewPermissionDeniedResponse(), nil
+				}
+			} else if !isSafeReadOnly {
 				p, err := permissions.Request(
 					ctx,
 					permission.CreatePermissionRequest{

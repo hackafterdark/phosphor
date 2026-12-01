@@ -30,6 +30,13 @@ func TestRunGitMetadataWriteProtection(t *testing.T) {
 		"cp .git/config .git/config.bak",
 		"touch .git/FETCH_HEAD",
 		"mkdir .git/hooks.tmp",
+		// In-place interpreters rewrite their file operands; the argv
+		// gate must treat the in-place flag as a write.
+		"sed -i s/x/y/ .git/config",
+		"sed -i.bak s/x/y/ .git/config",
+		"sed --in-place s/x/y/ .git/config",
+		"perl -pi -e s/x/y/ .git/config",
+		"perl -i.bak -pe s/x/y/ .git/config",
 	} {
 		err := Run(t.Context(), RunOptions{
 			Command:   cmd,
@@ -56,6 +63,9 @@ func TestRunGitMetadataWriteProtection(t *testing.T) {
 	for _, cmd := range []string{
 		"cd .git && ls",
 		"cat .git/HEAD",
+		// sed without an in-place flag is a reader: its transformed
+		// text goes to stdout, so the fence must not refuse it.
+		"sed s/x/y/ .git/config",
 	} {
 		err := Run(t.Context(), RunOptions{
 			Command:   cmd,
