@@ -66,16 +66,17 @@ const (
 type gitArgKind int
 
 const (
-	gitArgNone       gitArgKind = iota
-	gitArgRev                   // revisions only
-	gitArgRevPath               // revisions; file paths only after a literal "--"
-	gitArgPath                  // file paths only (tool inserts "--")
-	gitArgRemoteRef             // pinned literal "origin" then refspecs
-	gitArgBranchList            // listing (read-only) or one create name (local)
-	gitArgTagList               // listing (read-only) or one create name (local)
-	gitArgStash                 // custom: stash list/pop/apply sub-actions
-	gitArgCheckout              // custom: -b <branch>, <branch>, or -- <paths>
-	gitArgInit                  // custom: greenfield workspace initialization
+	gitArgNone      gitArgKind = iota
+	gitArgRev                  // revisions only
+	gitArgRevPath              // revisions; file paths only after a literal "--"
+	gitArgPath                 // file paths only (tool inserts "--")
+	gitArgRemoteRef            // pinned literal "origin" then refspecs
+	gitArgStash                // custom: stash list/pop/apply sub-actions
+	gitArgBranchOps            // custom: listing/create/copy/delete/rename sub-actions
+	gitArgTagOps               // custom: listing or one delete sub-action
+	gitArgCheckout             // custom: -b <branch>, <branch>, or -- <paths>
+	gitArgSwitch               // custom: <branch> (gated) or -c <branch> (local)
+	gitArgInit                 // custom: greenfield workspace initialization
 )
 
 type gitSpec struct {
@@ -133,10 +134,8 @@ var gitSpecs = map[string]gitSpec{
 		tier:      gitTierReadOnly,
 	},
 	"branch": {
-		boolFlags:  []string{"-a", "-r", "-v", "-l", "--list", "--show-current"},
-		valueFlags: []string{"--merged", "--no-merged"},
-		kind:       gitArgBranchList,
-		tier:       gitTierReadOnly,
+		kind: gitArgBranchOps,
+		tier: gitTierReadOnly,
 	},
 	"remote": {
 		boolFlags: []string{"-v"},
@@ -144,9 +143,8 @@ var gitSpecs = map[string]gitSpec{
 		tier:      gitTierReadOnly,
 	},
 	"tag": {
-		boolFlags: []string{"-l", "--list"},
-		kind:      gitArgTagList,
-		tier:      gitTierReadOnly,
+		kind: gitArgTagOps,
+		tier: gitTierReadOnly,
 	},
 	"rev-parse": {
 		boolFlags: []string{"--short", "--is-inside-work-tree", "--verify", "--quiet", "--show-toplevel"},
@@ -176,6 +174,10 @@ var gitSpecs = map[string]gitSpec{
 	},
 	"checkout": {
 		kind: gitArgCheckout,
+		tier: gitTierLocal,
+	},
+	"switch": {
+		kind: gitArgSwitch,
 		tier: gitTierLocal,
 	},
 	"init": {
@@ -285,8 +287,14 @@ func validateGitInvocation(sub string, args []string, workingDir string) (argv [
 	switch spec.kind {
 	case gitArgStash:
 		return validateStashArgs(sub, args)
+	case gitArgBranchOps:
+		return validateBranchArgs(sub, args)
+	case gitArgTagOps:
+		return validateTagArgs(sub, args)
 	case gitArgCheckout:
 		return validateCheckoutArgs(sub, args, workingDir)
+	case gitArgSwitch:
+		return validateSwitchArgs(sub, args)
 	}
 
 	boolFlags := make(map[string]bool, len(spec.boolFlags))
@@ -377,16 +385,6 @@ func validateGitInvocation(sub string, args []string, workingDir string) (argv [
 				return nil, 0, err
 			}
 			argv = append(argv, a)
-		case gitArgBranchList:
-			if err := validateGitBranch(a); err != nil {
-				return nil, 0, err
-			}
-			argv = append(argv, a)
-		case gitArgTagList:
-			if err := validateGitBranch(a); err != nil {
-				return nil, 0, err
-			}
-			argv = append(argv, a)
 		}
 	}
 
@@ -433,15 +431,6 @@ func validateGitInvocation(sub string, args []string, workingDir string) (argv [
 	}
 
 	tier = spec.tier
-	// Branch/tag creation upgrades from the listing tier.
-	if spec.kind == gitArgBranchList || spec.kind == gitArgTagList {
-		for _, a := range argv[1:] {
-			if !strings.HasPrefix(a, "-") && a != "--" {
-				tier = gitTierLocal
-				break
-			}
-		}
-	}
 	return argv, tier, nil
 }
 
@@ -505,6 +494,140 @@ func validateGitBranch(s string) error {
 		return fmt.Errorf("invalid branch or tag name: %q", s)
 	}
 	return nil
+}
+
+// validateBranchArgs classifies `git branch` invocations by sub-action:
+// listing is read-only; deletion (-d) and creation/copy (bare name,
+// -c) are local; rename/move (-m) is gated because renaming the branch
+// the session is built on invalidates prior context. Force variants
+// (-D, -M, -C) can discard unmerged commits and are rejected outright.
+func validateBranchArgs(sub string, args []string) (argv []string, tier gitTier, err error) {
+	argv = []string{sub}
+	if len(args) == 0 {
+		return argv, gitTierReadOnly, nil
+	}
+	switch args[0] {
+	case "-d":
+		if len(args) < 2 {
+			return nil, 0, errors.New("branch -d requires exactly one branch name")
+		}
+		if err := validateGitBranch(args[1]); err != nil {
+			return nil, 0, err
+		}
+		return append(argv, args[0], args[1]), gitTierLocal, nil
+	case "-c", "-m":
+		if len(args) < 3 {
+			return nil, 0, fmt.Errorf("branch %s requires old and new branch names", args[0])
+		}
+		for _, a := range args[1:3] {
+			if err := validateGitBranch(a); err != nil {
+				return nil, 0, err
+			}
+		}
+		tier = gitTierLocal
+		if args[0] == "-m" {
+			tier = gitTierGated
+		}
+		return append(argv, args[0], args[1], args[2]), tier, nil
+	case "-D", "-M", "-C":
+		return nil, 0, fmt.Errorf("branch %s can discard unmerged commits; it is not allowed (use %s)", args[0], map[string]string{"-D": "-d", "-M": "-m", "-C": "-c"}[args[0]])
+	}
+	// Listing flags stay read-only; the moment a branch name appears
+	// the invocation is creation and upgrades to local.
+	listingFlags := map[string]bool{"-a": true, "-r": true, "-v": true, "-l": true, "--list": true, "--show-current": true}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case listingFlags[a]:
+			// pass
+		case a == "--merged" || a == "--no-merged":
+			if i+1 >= len(args) {
+				return nil, 0, fmt.Errorf("flag %q requires a value", a)
+			}
+			if err := validateGitBranch(args[i+1]); err != nil {
+				return nil, 0, err
+			}
+			i++
+		case strings.HasPrefix(a, "-"):
+			return nil, 0, fmt.Errorf("flag %q is not allowed for %s", a, sub)
+		default:
+			if err := validateGitBranch(a); err != nil {
+				return nil, 0, err
+			}
+			argv = append(argv, args...)
+			return argv, gitTierLocal, nil
+		}
+	}
+	argv = append(argv, args...)
+	return argv, gitTierReadOnly, nil
+}
+
+// validateTagArgs classifies `git tag` invocations: listing stays
+// read-only; -d deletion is local (tags are lightweight references);
+// signed/tag creation (-s, -a, -m, -u) and tag deletion -D are rejected
+// so signing semantics cannot be smuggled through the flag path.
+func validateTagArgs(sub string, args []string) (argv []string, tier gitTier, err error) {
+	argv = []string{sub}
+	if len(args) == 0 {
+		return argv, gitTierReadOnly, nil
+	}
+	switch args[0] {
+	case "-d":
+		if len(args) < 2 {
+			return nil, 0, errors.New("tag -d requires exactly one tag name")
+		}
+		if err := validateGitBranch(args[1]); err != nil {
+			return nil, 0, err
+		}
+		return append(argv, args[0], args[1]), gitTierLocal, nil
+	case "-D", "-s", "-a", "-m", "-u", "-F", "-f":
+		return nil, 0, fmt.Errorf("tag %s is not allowed (signed/force tag operations are rejected)", args[0])
+	}
+	// `tag -l [pattern...]` is listing; a bare tag name is creation.
+	if args[0] == "-l" {
+		for _, a := range args[1:] {
+			if err := validateGitBranch(a); err != nil {
+				return nil, 0, err
+			}
+		}
+		argv = append(argv, args...)
+		return argv, gitTierReadOnly, nil
+	}
+	if len(args) > 1 {
+		return nil, 0, errors.New("tag creation accepts exactly one tag name")
+	}
+	if err := validateGitBranch(args[0]); err != nil {
+		return nil, 0, err
+	}
+	argv = append(argv, args...)
+	return argv, gitTierLocal, nil
+}
+
+// validateSwitchArgs mirrors checkout's tiering for the modern switch
+// surface: `switch <branch>` is a gated worktree change, while
+// `switch -c <branch>` creates locally. Detached/positional extras and
+// all other flags are rejected.
+func validateSwitchArgs(sub string, args []string) (argv []string, tier gitTier, err error) {
+	argv = []string{sub}
+	if len(args) == 0 {
+		return nil, 0, errors.New("switch requires a branch name")
+	}
+	if args[0] == "-c" {
+		if len(args) != 2 {
+			return nil, 0, errors.New("switch -c accepts exactly one branch name")
+		}
+		if err := validateGitBranch(args[1]); err != nil {
+			return nil, 0, err
+		}
+		return append(argv, args[0], args[1]), gitTierLocal, nil
+	}
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+		return nil, 0, fmt.Errorf("switch accepts exactly one branch name (or -c <branch>)")
+	}
+	if err := validateGitBranch(args[0]); err != nil {
+		return nil, 0, err
+	}
+	return append(argv, args[0]), gitTierGated, nil
 }
 
 func validateStashArgs(sub string, args []string) (argv []string, tier gitTier, err error) {
