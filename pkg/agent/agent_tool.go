@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"slices"
 
 	"charm.land/fantasy"
 
@@ -30,9 +31,12 @@ func (c *coordinator) agentTool(ctx context.Context, gitTooling, ghTooling bool)
 	}
 	prompt, err := taskPrompt(
 		prompt.WithWorkingDir(c.cfg.WorkingDir()),
-		prompt.WithStructuralSearchAvailable(StructuralSearchAvailable),
+		prompt.WithStructuralSearchAvailable(
+			StructuralSearchAvailable && slices.Contains(agentCfg.AllowedTools, tools.StructuralSearchToolName),
+		),
 		prompt.WithSemanticSearchAvailable(
-			c.cfg.Config().WorkspaceSearch != nil &&
+			slices.Contains(agentCfg.AllowedTools, tools.SemanticSearchToolName) &&
+				c.cfg.Config().WorkspaceSearch != nil &&
 				c.cfg.Config().WorkspaceSearch.VectorEmbeddings != nil &&
 				(c.cfg.Config().WorkspaceSearch.VectorEmbeddings.Enabled || c.cfg.Config().WorkspaceSearch.VectorEmbeddings.AutoIndex),
 		),

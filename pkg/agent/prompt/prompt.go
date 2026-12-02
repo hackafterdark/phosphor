@@ -509,7 +509,7 @@ func (p *Prompt) promptData(ctx context.Context, provider, model string, store *
 		AvailSkillXML:             availSkillXML,
 		StructuralSearchAvailable: p.structuralSearchAvailable,
 		SemanticSearchAvailable:   p.semanticSearchAvailable,
-		WorkspaceSearchAvailable:  cfg.WorkspaceSearch != nil && cfg.WorkspaceSearch.FullText != nil && cfg.WorkspaceSearch.FullText.Enabled,
+		WorkspaceSearchAvailable:  cfg.WorkspaceSearch != nil && cfg.WorkspaceSearch.FullText != nil && (cfg.WorkspaceSearch.FullText.Enabled || cfg.WorkspaceSearch.FullText.AutoIndexEnabled()),
 		MemoryAvailable:           cfg.Memory.EnabledOrAuto(),
 	}
 	if isGit {

@@ -162,6 +162,8 @@ func TestValidateGitInvocation_ReadOnlyTiers(t *testing.T) {
 		{"diff", []string{"HEAD~1", "--", "file.txt"}},
 		{"show", []string{"HEAD"}},
 		{"branch", []string{"-a"}},
+		{"branch", []string{"--list", "main"}},
+		{"branch", []string{"-l", "topic"}},
 		{"remote", []string{"-v"}},
 		{"tag", nil},
 		{"tag", []string{"-l"}},

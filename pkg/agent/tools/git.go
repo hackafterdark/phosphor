@@ -533,13 +533,18 @@ func validateBranchArgs(sub string, args []string) (argv []string, tier gitTier,
 		return nil, 0, fmt.Errorf("branch %s can discard unmerged commits; it is not allowed (use %s)", args[0], map[string]string{"-D": "-d", "-M": "-m", "-C": "-c"}[args[0]])
 	}
 	// Listing flags stay read-only; the moment a branch name appears
-	// the invocation is creation and upgrades to local.
+	// the invocation is creation and upgrades to local. After an
+	// explicit list flag (`-l`/`--list`), trailing names are patterns
+	// to filter the listing, so they stay read-only too.
 	listingFlags := map[string]bool{"-a": true, "-r": true, "-v": true, "-l": true, "--list": true, "--show-current": true}
+	explicitList := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
 		case listingFlags[a]:
-			// pass
+			if a == "-l" || a == "--list" {
+				explicitList = true
+			}
 		case a == "--merged" || a == "--no-merged":
 			if i+1 >= len(args) {
 				return nil, 0, fmt.Errorf("flag %q requires a value", a)
@@ -553,6 +558,11 @@ func validateBranchArgs(sub string, args []string) (argv []string, tier gitTier,
 		default:
 			if err := validateGitBranch(a); err != nil {
 				return nil, 0, err
+			}
+			if explicitList {
+				// `branch --list <pattern>`: a listing filter, not a
+				// branch to create.
+				continue
 			}
 			argv = append(argv, args...)
 			return argv, gitTierLocal, nil
