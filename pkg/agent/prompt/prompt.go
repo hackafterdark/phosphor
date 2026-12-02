@@ -52,6 +52,7 @@ type Prompt struct {
 	workingDir                string
 	structuralSearchAvailable bool
 	semanticSearchAvailable   bool
+	workspaceSearchOverride   *bool
 	gitTooling                *bool
 	ghTooling                 *bool
 }
@@ -181,6 +182,16 @@ func WithStructuralSearchAvailable(available bool) Option {
 func WithSemanticSearchAvailable(available bool) Option {
 	return func(p *Prompt) {
 		p.semanticSearchAvailable = available
+	}
+}
+
+// WithWorkspaceSearchAvailable overrides whether workspace_search
+// reaches this prompt's agent. The default derives from config; the
+// coordinator additionally intersects with the agent's tool allowlist,
+// so sub-agent steering cannot advertise a tool the agent cannot call.
+func WithWorkspaceSearchAvailable(available bool) Option {
+	return func(p *Prompt) {
+		p.workspaceSearchOverride = &available
 	}
 }
 
@@ -509,7 +520,7 @@ func (p *Prompt) promptData(ctx context.Context, provider, model string, store *
 		AvailSkillXML:             availSkillXML,
 		StructuralSearchAvailable: p.structuralSearchAvailable,
 		SemanticSearchAvailable:   p.semanticSearchAvailable,
-		WorkspaceSearchAvailable:  cfg.WorkspaceSearch != nil && cfg.WorkspaceSearch.FullText != nil && (cfg.WorkspaceSearch.FullText.Enabled || cfg.WorkspaceSearch.FullText.AutoIndexEnabled()),
+		WorkspaceSearchAvailable:  p.workspaceSearchOrDefault(cfg),
 		MemoryAvailable:           cfg.Memory.EnabledOrAuto(),
 	}
 	if isGit {
@@ -567,6 +578,19 @@ func (p *Prompt) ghToolingOrDefault(cfg *config.Config, workingDir string) bool 
 		return *p.ghTooling
 	}
 	return ghToolingEnabled(cfg, workingDir)
+}
+
+// workspaceSearchOrDefault resolves the explicit option override,
+// falling back to the config-derived default when unset: the tool is
+// advertised when full-text search is enabled or auto-indexing keeps
+// the index fresh (the same condition that registers the tool).
+func (p *Prompt) workspaceSearchOrDefault(cfg *config.Config) bool {
+	if p.workspaceSearchOverride != nil {
+		return *p.workspaceSearchOverride
+	}
+	return cfg.WorkspaceSearch != nil &&
+		cfg.WorkspaceSearch.FullText != nil &&
+		(cfg.WorkspaceSearch.FullText.Enabled || cfg.WorkspaceSearch.FullText.AutoIndexEnabled())
 }
 
 func toolDisabled(cfg *config.Config, name string) bool {

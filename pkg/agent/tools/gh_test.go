@@ -208,6 +208,8 @@ func TestValidateGhInvocation_RejectedFlags(t *testing.T) {
 		"$__loc__",
 		"; rm -rf /",
 		"`whoami`",
+		"env.GH_TOKEN",
+		"env",
 	} {
 		_, _, err = validateGhInvocation("pr view", []string{"--jq", expr})
 		require.Error(t, err, expr)

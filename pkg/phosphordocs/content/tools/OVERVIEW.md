@@ -20,7 +20,7 @@ Phosphor provides a comprehensive suite of agent tools organized by function. Ea
 
 | Tool | Description |
 |------|-------------|
-| `bash` | Execute shell commands with background execution support, output truncation, and path validation. `grep`/`rg`/`find` used as the leading program carry an FYI advisory pointing at the first-class search tools; search commands elsewhere in a pipeline, substitution, or quoted argument are legitimate and unflagged. |
+| `bash` | Execute shell commands with background execution support, output truncation, and path validation. `grep`/`rg`/`find` used as the leading program carry an FYI advisory pointing at the first-class search tools (the check looks at the first token only, so `FOO=1 grep ...` is not flagged); search commands elsewhere in a pipeline, substitution, or quoted argument are legitimate and unflagged. |
 | `git` | Mediated Git operations pinned to the workspace repository, host-side with neutralized config and tiered approvals. See [Mediated git and gh tools](GIT_GH_MEDIATION.md). |
 | `gh` | Mediated GitHub operations pinned to the workspace repository via host-injected `--repo`, with untrusted-output wrapping. See [Mediated git and gh tools](GIT_GH_MEDIATION.md). |
 

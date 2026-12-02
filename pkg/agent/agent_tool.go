@@ -40,6 +40,12 @@ func (c *coordinator) agentTool(ctx context.Context, gitTooling, ghTooling bool)
 				c.cfg.Config().WorkspaceSearch.VectorEmbeddings != nil &&
 				(c.cfg.Config().WorkspaceSearch.VectorEmbeddings.Enabled || c.cfg.Config().WorkspaceSearch.VectorEmbeddings.AutoIndex),
 		),
+		prompt.WithWorkspaceSearchAvailable(
+			slices.Contains(agentCfg.AllowedTools, tools.WorkspaceSearchToolName) &&
+				c.cfg.Config().WorkspaceSearch != nil &&
+				c.cfg.Config().WorkspaceSearch.FullText != nil &&
+				(c.cfg.Config().WorkspaceSearch.FullText.Enabled || c.cfg.Config().WorkspaceSearch.FullText.AutoIndexEnabled()),
+		),
 		prompt.WithGitTooling(gitTooling),
 		prompt.WithGhTooling(ghTooling),
 	)

@@ -508,7 +508,7 @@ func validateBranchArgs(sub string, args []string) (argv []string, tier gitTier,
 	}
 	switch args[0] {
 	case "-d":
-		if len(args) < 2 {
+		if len(args) != 2 {
 			return nil, 0, errors.New("branch -d requires exactly one branch name")
 		}
 		if err := validateGitBranch(args[1]); err != nil {
@@ -516,8 +516,8 @@ func validateBranchArgs(sub string, args []string) (argv []string, tier gitTier,
 		}
 		return append(argv, args[0], args[1]), gitTierLocal, nil
 	case "-c", "-m":
-		if len(args) < 3 {
-			return nil, 0, fmt.Errorf("branch %s requires old and new branch names", args[0])
+		if len(args) != 3 {
+			return nil, 0, fmt.Errorf("branch %s requires exactly old and new branch names", args[0])
 		}
 		for _, a := range args[1:3] {
 			if err := validateGitBranch(a); err != nil {
@@ -549,8 +549,15 @@ func validateBranchArgs(sub string, args []string) (argv []string, tier gitTier,
 			if i+1 >= len(args) {
 				return nil, 0, fmt.Errorf("flag %q requires a value", a)
 			}
-			if err := validateGitBranch(args[i+1]); err != nil {
+			// The merged filter takes any commit expression
+			// (HEAD~1, base..head), not only a branch name, so it
+			// validates as a revision; the mutation paths keep the
+			// stricter branch-name check.
+			if err := validateGitRev(args[i+1]); err != nil {
 				return nil, 0, err
+			}
+			if strings.Contains(args[i+1], "@{") {
+				return nil, 0, fmt.Errorf("rev expression %q is not allowed here; use a plain branch name or a simple ancestor expression", args[i+1])
 			}
 			i++
 		case strings.HasPrefix(a, "-"):
@@ -563,6 +570,15 @@ func validateBranchArgs(sub string, args []string) (argv []string, tier gitTier,
 				// `branch --list <pattern>`: a listing filter, not a
 				// branch to create.
 				continue
+			}
+			// Git accepts options after a positional name, so a
+			// trailing flag (e.g. `branch topic -D`) would smuggle
+			// a force variant past the leading-arg classifier.
+			// Reject any flag that follows the branch name.
+			for _, extra := range args[i+1:] {
+				if strings.HasPrefix(extra, `-`) {
+					return nil, 0, fmt.Errorf(`flag %q is not allowed for %s`, extra, sub)
+				}
 			}
 			argv = append(argv, args...)
 			return argv, gitTierLocal, nil
@@ -583,7 +599,7 @@ func validateTagArgs(sub string, args []string) (argv []string, tier gitTier, er
 	}
 	switch args[0] {
 	case "-d":
-		if len(args) < 2 {
+		if len(args) != 2 {
 			return nil, 0, errors.New("tag -d requires exactly one tag name")
 		}
 		if err := validateGitBranch(args[1]); err != nil {

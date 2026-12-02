@@ -263,6 +263,12 @@ func resolveGhTokenEnv(cfg *Config, resolver VariableResolver) {
 		cfg.Tools.Gh.TokenEnv = ""
 		return
 	}
+	if resolved == "" {
+		slog.Warn("gh token_env resolved to an empty name; falling back to host authentication",
+			"config_key", "tools.gh.token_env")
+		cfg.Tools.Gh.TokenEnv = ""
+		return
+	}
 	cfg.Tools.Gh.TokenEnv = resolved
 }
 

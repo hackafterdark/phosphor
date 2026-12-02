@@ -437,9 +437,9 @@ func (u *Usage) loadUsageData() {
 // stays empty until the result message lands; failures leave it empty
 // rather than blocking the token chart.
 func (u *Usage) loadToolUsageCmd() tea.Cmd {
+	u.toolUsage = nil
+	u.programUsage = nil
 	if u.com.DB() == nil {
-		u.toolUsage = nil
-		u.programUsage = nil
 		return nil
 	}
 	selected := u.selectedTimeRange

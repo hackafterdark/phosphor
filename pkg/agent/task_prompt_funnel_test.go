@@ -70,3 +70,34 @@ func TestTaskPromptFunnelOmitsUnavailableTools(t *testing.T) {
 	assert.NotContains(t, res, "<repo_tooling>")
 	assert.Contains(t, res, "grep")
 }
+
+// TestTaskPromptFunnelOmitsDisallowedTools pins the allowlist
+// intersection: with full-text indexing on but workspace_search absent
+// from the task agent's allowlist, the coordinator's option override
+// must keep the tool out of the prompt.
+func TestTaskPromptFunnelOmitsDisallowedTools(t *testing.T) {
+	t.Parallel()
+
+	cfg := &config.Config{
+		Options: &config.Options{},
+		WorkspaceSearch: &config.WorkspaceSearch{
+			FullText: &config.FullTextIndex{Enabled: true},
+		},
+	}
+	store := config.NewTestStore(cfg)
+
+	p, err := taskPrompt(
+		prompt.WithWorkingDir(t.TempDir()),
+		prompt.WithStructuralSearchAvailable(false),
+		prompt.WithWorkspaceSearchAvailable(false),
+		prompt.WithGitTooling(false),
+		prompt.WithGhTooling(false),
+	)
+	require.NoError(t, err)
+
+	res, err := p.Build(context.Background(), "provider", "model", store)
+	require.NoError(t, err)
+
+	assert.NotContains(t, res, "workspace_search")
+	assert.Contains(t, res, "grep")
+}

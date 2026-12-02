@@ -475,8 +475,17 @@ func validateGhJqExpr(expr string) error {
 			return fmt.Errorf("--jq expression must be a pure gh filter (no %q: file loading and shell metacharacters are rejected)", unsafe)
 		}
 	}
+	// The gh process holds the GitHub credential in its environment;
+	// the jq `env` builtin would surface it to the model. Rejecting
+	// env as a word also rejects `.env` field references, an accepted
+	// cost for keeping the credential unreachable.
+	if ghJqEnvRe.MatchString(expr) {
+		return fmt.Errorf("--jq expression must not reference env: the gh process holds the GitHub credential in its environment")
+	}
 	return nil
 }
+
+var ghJqEnvRe = regexp.MustCompile(`\benv\b`)
 
 // ghChecksTable reports whether out is a `gh pr checks` results table.
 // gh exits 1 when any check on the PR fails or is pending; that is a
