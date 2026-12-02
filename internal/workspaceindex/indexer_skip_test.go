@@ -1,3 +1,5 @@
+//go:build !windows
+
 package workspaceindex
 
 import (
@@ -9,6 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestIndexerSkipsUnreadableDirs pins that a partial walk (skipped
+// unreadable paths) neither fails the build nor reconciles: stale rows
+// under skipped paths must survive until a clean walk runs. The
+// unreadable directory is simulated with POSIX permissions, so the
+// scenario itself does not exist on Windows (see the sibling file).
 func TestIndexerSkipsUnreadableDirs(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
