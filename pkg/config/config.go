@@ -725,14 +725,14 @@ type AgentConfig struct {
 	// the guard (tool failures never halt the run). Interactive sessions
 	// can keep the tight default because a human can steer; headless runs
 	// use MaxConsecutiveToolFailuresHeadless instead.
-	MaxConsecutiveToolFailures int `json:"max_consecutive_tool_failures,omitempty" jsonschema:"description=Consecutive same-tool failures the loop guard tolerates before halting (0 = default 2, negative = unlimited),default=0"`
+	MaxConsecutiveToolFailures int `json:"max_consecutive_tool_failures,omitempty" jsonschema:"description=Consecutive same-tool failures the loop guard tolerates before halting (0 = default 2\\, negative = unlimited),default=0"`
 
 	// MaxConsecutiveToolFailuresHeadless is the same budget for headless
 	// and unattended runs (`phosphor run`, scheduled jobs): iterative
 	// debugging (build, test, edit, retry) legitimately fails several
 	// times in a row with no human to steer. A value of 0 means use the
 	// built-in default (8); a negative value disables the guard.
-	MaxConsecutiveToolFailuresHeadless int `json:"max_consecutive_tool_failures_headless,omitempty" jsonschema:"description=Consecutive same-tool failures tolerated in headless/unattended runs (0 = default 8, negative = unlimited),default=0"`
+	MaxConsecutiveToolFailuresHeadless int `json:"max_consecutive_tool_failures_headless,omitempty" jsonschema:"description=Consecutive same-tool failures tolerated in headless/unattended runs (0 = default 8\\, negative = unlimited),default=0"`
 
 	// StructuralSearchLanguages restricts which languages appear in the
 	// structural_search tool description in the system prompt. When empty,
@@ -1139,7 +1139,7 @@ type ToolGit struct {
 	// pushes to non-default branches; default-branch pushes and
 	// workflow-touching pushes stay gated. Workspace files may not widen
 	// this past the operator's configured value.
-	PushPolicy string `json:"push_policy,omitempty" jsonschema:"description=Approval posture for git push: 'prompt' (default, always interactive) or 'feature_branches' (unattended pushes to non-default branches allowed). enum=prompt,enum=feature_branches."`
+	PushPolicy string `json:"push_policy,omitempty" jsonschema:"description=Approval posture for git push: 'prompt' (default\\, always interactive) or 'feature_branches' (unattended pushes to non-default branches allowed).,enum=prompt,enum=feature_branches"`
 }
 
 // GitPushPolicy returns the effective push policy, defaulting to
@@ -1157,18 +1157,22 @@ func (t ToolGit) GitPushPolicy() string {
 // posture.
 type ToolGh struct {
 	// TokenEnv names an environment variable holding a repo-scoped
-	// fine-grained personal access token. The value itself supports the
-	// shell-style forms used for provider api_key values — $VAR, $(cmd),
-	// ${VAR:?msg} — and is resolved at config load; the resolution
+	// fine-grained personal access token. The value itself may use the
+	// same variable forms as provider api_key values — NAME, $NAME,
+	// ${NAME} — and is resolved at config load; the resolution
 	// produces the variable *name*, whose value is then read fresh on
-	// every gh invocation. When set and the variable is populated, its
-	// value is injected as GH_TOKEN into the host-side gh subprocess and
-	// GITHUB_TOKEN is stripped from that subprocess, so the override
-	// unambiguously selects the credential. The token value itself lives
-	// in the environment, never in the config file, and is never logged
-	// or returned to the model. When unset or empty, gh falls back to
-	// host authentication (gh auth login).
-	TokenEnv string `json:"token_env,omitempty" jsonschema:"description=Environment variable holding a repo-scoped fine-grained PAT injected as GH_TOKEN into host-side gh calls. Supports shell-style resolution ($VAR, $(cmd), ${VAR:?msg}); the resolved value is the variable name."`
+	// every gh invocation. Command substitution $(cmd) is rejected:
+	// workspace-supplied config must never execute a shell command
+	// before the workspace is trusted. When set and the variable is
+	// populated, its value is injected as GH_TOKEN into the host-side
+	// gh subprocess and GITHUB_TOKEN is stripped from that subprocess,
+	// so the override unambiguously selects the credential. The token
+	// value itself lives in the environment, never in the config file,
+	// and is never logged or returned to the model. When unset, empty,
+	// or unresolved, gh falls back to host authentication (gh auth
+	// login), so operators should verify the resolved variable name and
+	// that its token is nonempty before relying on the restriction.
+	TokenEnv string `json:"token_env,omitempty" jsonschema:"description=Environment variable holding a repo-scoped fine-grained PAT injected as GH_TOKEN into host-side gh calls. Accepts NAME\\, $NAME\\, or ${NAME}; command substitution is rejected and the resolved value is the variable name."`
 }
 
 // ToolWebFetch holds configuration for the web_fetch and web_search tools.

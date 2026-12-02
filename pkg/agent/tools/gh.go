@@ -173,8 +173,11 @@ func ghNeutralizedEnv(ghCfg config.ToolGh) []string {
 	if ghCfg.TokenEnv != "" {
 		override = os.Getenv(ghCfg.TokenEnv)
 		if override == "" {
+			// The resolved value may itself be sensitive (token_env
+			// supports $VAR templates), so log the config key, never
+			// the value or the resolved variable name.
 			slog.Warn("gh token env override configured but empty; falling back to host authentication",
-				"env", ghCfg.TokenEnv)
+				"config_key", "tools.gh.token_env")
 		}
 	}
 	if override != "" {

@@ -236,15 +236,24 @@ func mustMarshalConfig(cfg *Config) []byte {
 }
 
 // resolveGhTokenEnv resolves the tools.gh.token_env reference through the
-// shell-variable resolver so it accepts the same value forms as provider
-// api_key: $VAR, $(cmd), and ${VAR:?msg}. The resolved value is the
+// shell-variable resolver so it accepts the same variable forms as
+// provider api_key: NAME, $NAME, and ${NAME}. The resolved value is the
 // environment variable *name*; the token itself stays in the environment
 // and is read fresh on every gh invocation, keeping it out of the config.
+// Command substitution — $(cmd) or backticks — is rejected before any
+// resolution happens: repository-supplied config must never cause a shell
+// command to run at load time, before the workspace trust gate is reached.
 // Resolution failure (or a resolved empty name) disables the override with
-// a warning, falling back to host authentication; only the error kind is
+// a warning, falling back to host authentication; only the reason kind is
 // logged, since a failing template may itself emit the secret.
 func resolveGhTokenEnv(cfg *Config, resolver VariableResolver) {
 	if cfg.Tools.Gh.TokenEnv == "" {
+		return
+	}
+	if ghTokenEnvExecutes(cfg.Tools.Gh.TokenEnv) {
+		slog.Warn("Ignoring gh token_env with command substitution; falling back to host authentication",
+			"reason", "command substitution is not allowed for token_env")
+		cfg.Tools.Gh.TokenEnv = ""
 		return
 	}
 	resolved, err := resolver.ResolveValue(cfg.Tools.Gh.TokenEnv)
@@ -255,6 +264,13 @@ func resolveGhTokenEnv(cfg *Config, resolver VariableResolver) {
 		return
 	}
 	cfg.Tools.Gh.TokenEnv = resolved
+}
+
+// ghTokenEnvExecutes reports whether a token_env value would run a shell
+// command when expanded: a $(...) command substitution or a backtick
+// quoted command. $VAR / ${VAR} forms and bare names never execute.
+func ghTokenEnvExecutes(value string) bool {
+	return strings.Contains(value, "$(") || strings.Contains(value, "`")
 }
 
 func PushPopPhosphorEnv() func() {

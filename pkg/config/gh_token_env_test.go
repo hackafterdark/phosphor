@@ -2,7 +2,6 @@ package config
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/hackafterdark/phosphor/internal/env"
@@ -48,17 +47,32 @@ func TestResolveGhTokenEnv_UnsetVarDisablesOverride(t *testing.T) {
 	require.Equal(t, "", cfg.Tools.Gh.TokenEnv)
 }
 
-func TestResolveGhTokenEnv_ResolutionErrorDisablesOverride(t *testing.T) {
+func TestResolveGhTokenEnv_CommandSubstitutionRejected(t *testing.T) {
 	t.Parallel()
 
-	fe := &fakeExpander{
-		expand: func(_ context.Context, _ string, _ []string) (string, error) {
-			return "", errors.New("boom")
-		},
-	}
+	// A workspace-supplied $(cmd) value must never reach the resolver:
+	// expanding it would execute a shell command at config load, before
+	// the workspace trust gate. The override is disabled instead and gh
+	// falls back to host authentication.
 	cfg := &Config{}
 	cfg.Tools.Gh.TokenEnv = "$(false)"
-	r := NewShellVariableResolver(env.NewFromMap(nil), WithExpander(fe.Expand))
+	r := NewShellVariableResolver(env.NewFromMap(nil), WithExpander(
+		func(_ context.Context, _ string, _ []string) (string, error) {
+			t.Fatal("resolver must not run for command-substitution token_env")
+			return "", nil
+		},
+	))
+
+	resolveGhTokenEnv(cfg, r)
+	require.Equal(t, "", cfg.Tools.Gh.TokenEnv)
+}
+
+func TestResolveGhTokenEnv_BacktickRejected(t *testing.T) {
+	t.Parallel()
+
+	cfg := &Config{}
+	cfg.Tools.Gh.TokenEnv = "`false`"
+	r := NewShellVariableResolver(env.NewFromMap(nil))
 
 	resolveGhTokenEnv(cfg, r)
 	require.Equal(t, "", cfg.Tools.Gh.TokenEnv)

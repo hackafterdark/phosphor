@@ -47,12 +47,12 @@
         },
         "max_consecutive_tool_failures": {
           "type": "integer",
-          "description": "Consecutive same-tool failures the loop guard tolerates before halting (0 = default 2",
+          "description": "Consecutive same-tool failures the loop guard tolerates before halting (0 = default 2, negative = unlimited)",
           "default": 0
         },
         "max_consecutive_tool_failures_headless": {
           "type": "integer",
-          "description": "Consecutive same-tool failures tolerated in headless/unattended runs (0 = default 8",
+          "description": "Consecutive same-tool failures tolerated in headless/unattended runs (0 = default 8, negative = unlimited)",
           "default": 0
         },
         "structural_search_languages": {
@@ -1793,7 +1793,7 @@
       "properties": {
         "token_env": {
           "type": "string",
-          "description": "Environment variable holding a repo-scoped fine-grained PAT injected as GH_TOKEN into host-side gh calls. Supports shell-style resolution ($VAR"
+          "description": "Environment variable holding a repo-scoped fine-grained PAT injected as GH_TOKEN into host-side gh calls. Accepts NAME, $NAME, or ${NAME}; command substitution is rejected and the resolved value is the variable name."
         }
       },
       "additionalProperties": false,
@@ -1804,9 +1804,10 @@
         "push_policy": {
           "type": "string",
           "enum": [
-            "feature_branches."
+            "prompt",
+            "feature_branches"
           ],
-          "description": "Approval posture for git push: 'prompt' (default"
+          "description": "Approval posture for git push: 'prompt' (default, always interactive) or 'feature_branches' (unattended pushes to non-default branches allowed)."
         }
       },
       "additionalProperties": false,
