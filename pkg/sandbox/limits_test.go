@@ -32,15 +32,12 @@ func TestWarnIfProcsCapTight(t *testing.T) {
 		return
 	}
 
-	// A cap equal to the live usage must warn (usage itself is below
-	// the 2x headroom threshold). The measured usage includes this
-	// test binary's own threads, so current > 0 always holds.
+	// The live measurement is a smoke test only: host thread usage
+	// changes while the test runs, so exact warning assertions live in
+	// TestProcsCapWarning with fixed inputs.
 	current, ok := currentUIDThreads()
 	require.True(t, ok)
-	if current >= minMaxProcs {
-		require.NotEmpty(t, ResourceLimits{MaxProcs: current}.WarnIfProcsCapTight(),
-			"cap %d equal to live usage must warn", current)
-	}
+	require.Greater(t, current, uint64(0), "usage includes this test binary's own threads")
 
 	// A cap far above any host usage never warns.
 	require.Empty(t, ResourceLimits{MaxProcs: maxMaxProcs}.WarnIfProcsCapTight())

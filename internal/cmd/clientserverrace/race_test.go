@@ -84,9 +84,10 @@ func TestClientServerRace(t *testing.T) {
 	// `go test -timeout`), so a crashed prior run can leave an orphan
 	// daemon holding host threads indefinitely. Sweep leftovers from
 	// earlier runs before starting: the signature matches only this
-	// suite's daemon command lines, and our own daemon is spawned
-	// after the sweep.
-	forceKillServer(raceDaemonSignature)
+	// suite's daemon command lines (the daemon-only filter excludes
+	// live clients of an overlapping run), and our own daemon is
+	// spawned after the sweep.
+	forceKillServer(raceDaemonSignature, true)
 
 	// Fresh, isolated XDG/HOME so we don't touch the user's real
 	// state or any other test's cache. These all live under runDir
@@ -383,12 +384,15 @@ func shutdownServer(t *testing.T, socketPath string) {
 	// never landed). The daemon is detached by design, so nothing
 	// else will reap it; force-kill any process still bound to this
 	// test's unique socket path so it cannot linger as an orphan.
-	forceKillServer(socketPath)
+	forceKillServer(socketPath, false)
 
-	// If the socket file itself is still present after the force-kill,
-	// the daemon survived and leaked. Fail the test so a real leak is
-	// reported rather than silently absorbed into host thread usage.
-	if _, err := os.Stat(socketPath); err == nil {
-		t.Errorf("server daemon survived forced shutdown (socket %s still present); it will linger as an orphan holding host threads", socketPath)
+	// SIGKILL cannot run cleanup handlers, so a killed daemon leaves
+	// its pathname socket behind: socket-file existence is not evidence
+	// of a live daemon. Ask the socket instead — a daemon that answers
+	// is alive and leaked.
+	if conn, err := net.DialTimeout("unix", socketPath, 2*time.Second); err == nil {
+		_ = conn.Close()
+		t.Errorf("server daemon survived forced shutdown (socket %s still accepting connections); it will linger as an orphan holding host threads", socketPath)
 	}
+	// Stale socket files are removed by the deferred runDir cleanup.
 }
