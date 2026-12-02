@@ -146,9 +146,12 @@ func hardenAgainstWorkspaceOverrides(cfg, floor *Config) int {
 		"tools.bash.auto_escalate_commands", nil, revert,
 	)
 	// Trusting toolchain caches widens the writable path set; a workspace
-	// may not open caches the operator left closed.
-	if !floor.Tools.Bash.TrustToolchainCaches && cfg.Tools.Bash.TrustToolchainCaches {
-		cfg.Tools.Bash.TrustToolchainCaches = false
+	// may not open caches the operator explicitly closed. The default is
+	// trusted, so an unset floor is not a downgrade vector: the workspace
+	// may still tighten (set false) freely.
+	if !floor.Tools.Bash.BashTrustToolchainCaches() && cfg.Tools.Bash.BashTrustToolchainCaches() {
+		closed := false
+		cfg.Tools.Bash.TrustToolchainCaches = &closed
 		revert("tools.bash.trust_toolchain_caches", "workspace attempted to trust toolchain caches")
 	}
 	// Kernel sandbox mode is operator-only: a repo may move it up (workspace

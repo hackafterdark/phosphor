@@ -197,6 +197,47 @@ func TestHarden_AutoEscalateCommandsWorkspaceMayNarrow(t *testing.T) {
 	require.Equal(t, []string{"git"}, workspace.Tools.Bash.AutoEscalateCommands)
 }
 
+// TestToolBash_TrustToolchainCachesDefaultsTrue pins the default posture:
+// unset trusts the caches so baseline sandboxed builds escalate only on
+// genuinely unusual access.
+func TestToolBash_TrustToolchainCachesDefaultsTrue(t *testing.T) {
+	var bash ToolBash
+	require.True(t, bash.BashTrustToolchainCaches())
+
+	off := false
+	bash.TrustToolchainCaches = &off
+	require.False(t, bash.BashTrustToolchainCaches())
+}
+
+// TestHarden_TrustToolchainCachesOperatorFalseCannotBeOpenedByWorkspace
+// verifies the floor semantics after the default flip: only an explicit
+// operator `false` closes the caches, and a workspace may not reopen them.
+func TestHarden_TrustToolchainCachesOperatorFalseCannotBeOpenedByWorkspace(t *testing.T) {
+	floor := &Config{}
+	floor.setDefaults(t.TempDir(), "")
+	floor.Tools.Bash.TrustToolchainCaches = bp(false)
+
+	workspace := mustConfig(t, `{"tools":{"bash":{"trust_toolchain_caches":true}}}`)
+	n := hardenAgainstWorkspaceOverrides(workspace, floor)
+
+	require.Greater(t, n, 0, "the reopening attempt must be reported")
+	require.False(t, workspace.Tools.Bash.BashTrustToolchainCaches(),
+		"workspace may not trust caches the operator explicitly closed")
+}
+
+// TestHarden_TrustToolchainCachesWorkspaceMayTighten verifies that with the
+// trusted default (operator unset), a workspace may still opt out freely.
+func TestHarden_TrustToolchainCachesWorkspaceMayTighten(t *testing.T) {
+	floor := &Config{}
+	floor.setDefaults(t.TempDir(), "")
+
+	workspace := mustConfig(t, `{"tools":{"bash":{"trust_toolchain_caches":false}}}`)
+	n := hardenAgainstWorkspaceOverrides(workspace, floor)
+
+	require.Equal(t, 0, n, "tightening must not trigger a revert")
+	require.False(t, workspace.Tools.Bash.BashTrustToolchainCaches())
+}
+
 // TestHarden_YoloAllowedWhenFloorUnset pins the permissive default: with no
 // operator pin, yolo stays allowed and unset.
 func TestHarden_YoloAllowedWhenFloorUnset(t *testing.T) {

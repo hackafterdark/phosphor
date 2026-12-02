@@ -41,3 +41,44 @@ func (l ResourceLimits) Validate() error {
 	}
 	return nil
 }
+
+// procsHeadroomFactor is the multiplier applied to the current per-UID
+// thread count when judging a configured max_procs cap. A cap below
+// current usage x factor leaves too little headroom for legitimate
+// builds, which commonly spawn tens of threads.
+const procsHeadroomFactor = 2
+
+// WarnIfProcsCapTight compares a configured max_procs cap against the
+// current per-UID thread count and warns when the cap leaves less than
+// procsHeadroomFactor of headroom. RLIMIT_NPROC is enforced against the
+// real UID's total, so a cap close to the host's normal usage makes
+// sandboxed builds fail to spawn threads (EAGAIN) instead of failing
+// cleanly. The check is advisory: the operator keeps the cap, but the
+// failure mode it would cause is visible in the log before it happens.
+// It cannot be evaluated on platforms without procfs; there it is a
+// no-op.
+func (l ResourceLimits) WarnIfProcsCapTight() string {
+	if l.MaxProcs == 0 {
+		return ""
+	}
+	current, ok := currentUIDThreads()
+	if !ok {
+		return ""
+	}
+	return procsCapWarning(l.MaxProcs, current)
+}
+
+// procsCapWarning is the comparison half of WarnIfProcsCapTight, split
+// out so the threshold logic is testable without controlling the host's
+// live thread count.
+func procsCapWarning(maxProcs, current uint64) string {
+	if maxProcs >= current*procsHeadroomFactor {
+		return ""
+	}
+	return fmt.Sprintf(
+		"Sandbox max_procs=%d is too close to current per-UID thread usage (%d): "+
+			"RLIMIT_NPROC counts every thread of the user, so sandboxed commands may fail "+
+			"to spawn threads. Raise the cap well above host usage or omit it.",
+		maxProcs, current,
+	)
+}

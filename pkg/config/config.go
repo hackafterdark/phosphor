@@ -1157,14 +1157,18 @@ func (t ToolGit) GitPushPolicy() string {
 // posture.
 type ToolGh struct {
 	// TokenEnv names an environment variable holding a repo-scoped
-	// fine-grained personal access token. When set and the variable is
-	// populated, its value is injected as GH_TOKEN into the host-side gh
-	// subprocess and GITHUB_TOKEN is stripped from that subprocess, so
-	// the override unambiguously selects the credential. The token value
-	// itself lives in the environment, never in the config file, and is
-	// never logged or returned to the model. When unset or empty, gh
-	// falls back to host authentication (gh auth login).
-	TokenEnv string `json:"token_env,omitempty" jsonschema:"description=Name of an environment variable holding a repo-scoped fine-grained PAT injected as GH_TOKEN into host-side gh calls."`
+	// fine-grained personal access token. The value itself supports the
+	// shell-style forms used for provider api_key values — $VAR, $(cmd),
+	// ${VAR:?msg} — and is resolved at config load; the resolution
+	// produces the variable *name*, whose value is then read fresh on
+	// every gh invocation. When set and the variable is populated, its
+	// value is injected as GH_TOKEN into the host-side gh subprocess and
+	// GITHUB_TOKEN is stripped from that subprocess, so the override
+	// unambiguously selects the credential. The token value itself lives
+	// in the environment, never in the config file, and is never logged
+	// or returned to the model. When unset or empty, gh falls back to
+	// host authentication (gh auth login).
+	TokenEnv string `json:"token_env,omitempty" jsonschema:"description=Environment variable holding a repo-scoped fine-grained PAT injected as GH_TOKEN into host-side gh calls. Supports shell-style resolution ($VAR, $(cmd), ${VAR:?msg}); the resolved value is the variable name."`
 }
 
 // ToolWebFetch holds configuration for the web_fetch and web_search tools.
@@ -1243,12 +1247,14 @@ type ToolBash struct {
 	// roots (npm, pip, cargo registry/git, maven repository, gradle
 	// caches/wrapper) and the active GOMODCACHE to the bash tool's trusted
 	// path set, for both the kernel sandbox and the in-process pathguard.
-	// Cache directories seed every future build, so trusting them is an
-	// explicit opt-in, never a silent default. Credential files near the
-	// caches (cargo credentials, maven settings.xml, gradle.properties)
-	// stay outside the trusted set; the standard library is resolved
-	// through `go doc` and its source dirs are never trusted.
-	TrustToolchainCaches bool `json:"trust_toolchain_caches,omitempty" jsonschema:"description=Trust the language-runtime cache roots and GOMODCACHE for bash path access. Default false because caches seed future builds."`
+	// It defaults to true so everyday builds stay inside the sandbox
+	// instead of raising escalation prompts; set it to false to route
+	// cache access back through per-command escalation. Credential files
+	// near the caches (cargo credentials, maven settings.xml,
+	// gradle.properties) stay outside the trusted set; the standard
+	// library is resolved through `go doc` and its source dirs are never
+	// trusted.
+	TrustToolchainCaches *bool `json:"trust_toolchain_caches,omitempty" jsonschema:"description=Trust the language-runtime cache roots and GOMODCACHE for bash path access. Default true; set false to force cache access through per-command sandbox escalation."`
 }
 
 // ToolBashLimits are the resource caps applied to sandboxed bash
@@ -1286,11 +1292,14 @@ func (t ToolBash) BashSandboxMode() string {
 }
 
 // BashTrustToolchainCaches reports whether the configured policy trusts
-// the language-runtime cache roots for bash path access. The cache list
-// itself is owned by the sandbox layer (sandbox.LanguageCacheDirs) so the
-// kernel spec and the in-process pathguard stay on one source of truth.
+// the language-runtime cache roots for bash path access. The default is
+// true (unset trusts the caches) so baseline sandboxed builds reach their
+// toolchain caches without an escalation prompt; operators may opt out
+// explicitly. The cache list itself is owned by the sandbox layer
+// (sandbox.LanguageCacheDirs) so the kernel spec and the in-process
+// pathguard stay on one source of truth.
 func (t ToolBash) BashTrustToolchainCaches() bool {
-	return t.TrustToolchainCaches
+	return t.TrustToolchainCaches == nil || *t.TrustToolchainCaches
 }
 
 // BashSandboxLimits converts the configured resource caps into the
@@ -2135,7 +2144,7 @@ func resolveAllowedTools(allTools []string, disabledTools []string) []string {
 }
 
 func resolveReadOnlyTools(tools []string) []string {
-	readOnlyTools := []string{"glob", "grep", "ls", "sourcegraph", "view", "structural_search", "memory_search", "memory_read"}
+	readOnlyTools := []string{"glob", "grep", "ls", "sourcegraph", "view", "structural_search", "workspace_search", "git", "gh", "memory_search", "memory_read"}
 	// filter to only include tools that are in allowedtools (include mode)
 	return filterSlice(tools, readOnlyTools, true)
 }

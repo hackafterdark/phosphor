@@ -166,6 +166,9 @@ func New(ctx context.Context, conn *sql.DB, store *config.ConfigStore, skillsMgr
 	// and the command appears to hang). Grants are additive and are
 	// revoked at shutdown by CleanupContainerGrants like any others.
 	sandbox.PreWarm(cfg.Tools.Bash.BashSandboxMode(), store.WorkingDir(), cfg.Tools.Bash.BashSandboxLimits())
+	if warn := cfg.Tools.Bash.BashSandboxLimits().WarnIfProcsCapTight(); warn != "" {
+		slog.Warn(warn)
+	}
 
 	// Claim an instance lease in the data directory. Windows teardown
 	// consults leases before revoking the workspace's shared container
