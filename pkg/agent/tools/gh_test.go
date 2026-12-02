@@ -199,6 +199,19 @@ func TestValidateGhInvocation_RejectedFlags(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = validateGhInvocation("run view", []string{"12345678901234567890"})
 	require.Error(t, err)
+	// --jq output filtering is allowed on read-only JSON views, but the
+	// expression must stay a pure gh filter: no host file loading and no
+	// shell metacharacters.
+	_, _, err = validateGhInvocation("pr view", []string{"--json", "reviews", "--jq", "[.reviews[] | {submittedAt, state}]"})
+	require.NoError(t, err)
+	for _, expr := range []string{
+		"$__loc__",
+		"; rm -rf /",
+		"`whoami`",
+	} {
+		_, _, err = validateGhInvocation("pr view", []string{"--jq", expr})
+		require.Error(t, err, expr)
+	}
 }
 
 func TestValidateGhInvocation_Positionals(t *testing.T) {

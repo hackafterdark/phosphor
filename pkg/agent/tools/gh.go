@@ -61,12 +61,12 @@ type ghSpec struct {
 var ghSpecs = map[string]ghSpec{
 	"pr view": {
 		boolFlags:  []string{"--comments"},
-		valueFlags: []string{"--json"},
+		valueFlags: []string{"--json", "--jq"},
 		positional: true,
 		tier:       gitTierReadOnly,
 	},
 	"pr list": {
-		valueFlags: []string{"--state", "--limit", "--json"},
+		valueFlags: []string{"--state", "--limit", "--json", "--jq"},
 		tier:       gitTierReadOnly,
 	},
 	"pr create": {
@@ -85,12 +85,12 @@ var ghSpecs = map[string]ghSpec{
 	},
 	"issue view": {
 		boolFlags:  []string{"--comments"},
-		valueFlags: []string{"--json"},
+		valueFlags: []string{"--json", "--jq"},
 		positional: true,
 		tier:       gitTierReadOnly,
 	},
 	"issue list": {
-		valueFlags: []string{"--state", "--limit", "--json"},
+		valueFlags: []string{"--state", "--limit", "--json", "--jq"},
 		tier:       gitTierReadOnly,
 	},
 	"issue comment": {
@@ -99,31 +99,31 @@ var ghSpecs = map[string]ghSpec{
 		tier:       gitTierLocal,
 	},
 	"release view": {
-		valueFlags: []string{"--json"},
+		valueFlags: []string{"--json", "--jq"},
 		tier:       gitTierReadOnly,
 	},
 	"pr checks": {
-		valueFlags: []string{"--json"},
+		valueFlags: []string{"--json", "--jq"},
 		positional: true,
 		tier:       gitTierReadOnly,
 	},
 	"run list": {
-		valueFlags: []string{"--workflow", "--branch", "--status", "--event", "--limit", "--json"},
+		valueFlags: []string{"--workflow", "--branch", "--status", "--event", "--limit", "--json", "--jq"},
 		tier:       gitTierReadOnly,
 	},
 	"run view": {
 		boolFlags:  []string{"--log", "--log-failed"},
-		valueFlags: []string{"--job", "--attempt", "--json"},
+		valueFlags: []string{"--job", "--attempt", "--json", "--jq"},
 		positional: true,
 		tier:       gitTierReadOnly,
 	},
 	"workflow list": {
-		valueFlags: []string{"--limit", "--json"},
+		valueFlags: []string{"--limit", "--json", "--jq"},
 		tier:       gitTierReadOnly,
 	},
 	"workflow view": {
 		boolFlags:  []string{"--yaml"},
-		valueFlags: []string{"--json"},
+		valueFlags: []string{"--json", "--jq"},
 		positional: true,
 		tier:       gitTierReadOnly,
 	},
@@ -404,6 +404,11 @@ func validateGhInvocation(sub string, args []string) (argv []string, tier gitTie
 				if i+1 >= len(args) {
 					return nil, 0, fmt.Errorf("flag %q requires a value", a)
 				}
+				if a == "--jq" {
+					if err := validateGhJqExpr(args[i+1]); err != nil {
+						return nil, 0, err
+					}
+				}
 				argv = append(argv, a, args[i+1])
 				i++
 			default:
@@ -458,6 +463,19 @@ func validateGhInvocation(sub string, args []string) (argv []string, tier gitTie
 		}
 	}
 	return argv, spec.tier, nil
+}
+
+// validateGhJqExpr bounds a --jq expression to what gh itself evaluates:
+// a pure data filter. It rejects any attempt to reach host files or the
+// shell (file loading, literal file contents, and shell metacharacters),
+// so the mediated tool never becomes a path to host data or execution.
+func validateGhJqExpr(expr string) error {
+	for _, unsafe := range []string{"$", ";", "`"} {
+		if strings.Contains(expr, unsafe) {
+			return fmt.Errorf("--jq expression must be a pure gh filter (no %q: file loading and shell metacharacters are rejected)", unsafe)
+		}
+	}
+	return nil
 }
 
 // ghChecksTable reports whether out is a `gh pr checks` results table.
