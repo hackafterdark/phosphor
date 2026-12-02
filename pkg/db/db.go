@@ -57,6 +57,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.deleteSessionMessagesStmt, err = db.PrepareContext(ctx, deleteSessionMessages); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteSessionMessages: %w", err)
 	}
+	if q.getBashCommandsRangeStmt, err = db.PrepareContext(ctx, getBashCommandsRange); err != nil {
+		return nil, fmt.Errorf("error preparing query GetBashCommandsRange: %w", err)
+	}
 	if q.getAverageResponseTimeStmt, err = db.PrepareContext(ctx, getAverageResponseTime); err != nil {
 		return nil, fmt.Errorf("error preparing query GetAverageResponseTime: %w", err)
 	}
@@ -89,6 +92,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.getToolUsageStmt, err = db.PrepareContext(ctx, getToolUsage); err != nil {
 		return nil, fmt.Errorf("error preparing query GetToolUsage: %w", err)
+	}
+	if q.getToolUsageRangeStmt, err = db.PrepareContext(ctx, getToolUsageRange); err != nil {
+		return nil, fmt.Errorf("error preparing query GetToolUsageRange: %w", err)
 	}
 	if q.getTotalStatsStmt, err = db.PrepareContext(ctx, getTotalStats); err != nil {
 		return nil, fmt.Errorf("error preparing query GetTotalStats: %w", err)
@@ -243,6 +249,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing deleteSessionMessagesStmt: %w", cerr)
 		}
 	}
+	if q.getBashCommandsRangeStmt != nil {
+		if cerr := q.getBashCommandsRangeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getBashCommandsRangeStmt: %w", cerr)
+		}
+	}
 	if q.getAverageResponseTimeStmt != nil {
 		if cerr := q.getAverageResponseTimeStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getAverageResponseTimeStmt: %w", cerr)
@@ -296,6 +307,11 @@ func (q *Queries) Close() error {
 	if q.getToolUsageStmt != nil {
 		if cerr := q.getToolUsageStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getToolUsageStmt: %w", cerr)
+		}
+	}
+	if q.getToolUsageRangeStmt != nil {
+		if cerr := q.getToolUsageRangeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getToolUsageRangeStmt: %w", cerr)
 		}
 	}
 	if q.getTotalStatsStmt != nil {
@@ -503,6 +519,7 @@ type Queries struct {
 	deleteSessionStmt              *sql.Stmt
 	deleteSessionFilesStmt         *sql.Stmt
 	deleteSessionMessagesStmt      *sql.Stmt
+	getBashCommandsRangeStmt       *sql.Stmt
 	getAverageResponseTimeStmt     *sql.Stmt
 	getFileStmt                    *sql.Stmt
 	getFileByPathAndSessionStmt    *sql.Stmt
@@ -514,6 +531,7 @@ type Queries struct {
 	getRecentActivityStmt          *sql.Stmt
 	getSessionByIDStmt             *sql.Stmt
 	getToolUsageStmt               *sql.Stmt
+	getToolUsageRangeStmt          *sql.Stmt
 	getTotalStatsStmt              *sql.Stmt
 	getUsageByDayStmt              *sql.Stmt
 	getUsageByDayOfWeekStmt        *sql.Stmt
@@ -562,6 +580,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteSessionStmt:              q.deleteSessionStmt,
 		deleteSessionFilesStmt:         q.deleteSessionFilesStmt,
 		deleteSessionMessagesStmt:      q.deleteSessionMessagesStmt,
+		getBashCommandsRangeStmt:       q.getBashCommandsRangeStmt,
 		getAverageResponseTimeStmt:     q.getAverageResponseTimeStmt,
 		getFileStmt:                    q.getFileStmt,
 		getFileByPathAndSessionStmt:    q.getFileByPathAndSessionStmt,
@@ -573,6 +592,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getRecentActivityStmt:          q.getRecentActivityStmt,
 		getSessionByIDStmt:             q.getSessionByIDStmt,
 		getToolUsageStmt:               q.getToolUsageStmt,
+		getToolUsageRangeStmt:          q.getToolUsageRangeStmt,
 		getTotalStatsStmt:              q.getTotalStatsStmt,
 		getUsageByDayStmt:              q.getUsageByDayStmt,
 		getUsageByDayOfWeekStmt:        q.getUsageByDayOfWeekStmt,

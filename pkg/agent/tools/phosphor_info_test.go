@@ -207,6 +207,21 @@ func TestPhosphorInfo_AllowedTools(t *testing.T) {
 	require.Contains(t, output, "allowed_tools = bash, edit:write")
 }
 
+func TestPhosphorInfo_AllowCommands(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.NewTestStore(&config.Config{
+		Providers: csync.NewMap[string, config.ProviderConfig](),
+		Permissions: &config.Permissions{
+			AllowCommands: []string{"go test", "git"},
+		},
+	})
+
+	output := buildPhosphorInfo(cfg, nil, nil, nil, nil)
+	require.Contains(t, output, "[permissions]")
+	require.Contains(t, output, "allow_commands = git, go test")
+}
+
 func TestPhosphorInfo_DisabledTools(t *testing.T) {
 	t.Parallel()
 

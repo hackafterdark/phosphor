@@ -475,3 +475,81 @@ func (q *Queries) RecordTokenUsage(ctx context.Context, arg RecordTokenUsagePara
 	)
 	return err
 }
+
+const getBashCommandsRange = `-- name: GetBashCommandsRange :many
+SELECT
+    json_extract(value, '$.data.input.command') as command
+FROM messages, json_each(parts)
+WHERE json_extract(value, '$.type') = 'tool_call'
+  AND json_extract(value, '$.data.name') = 'bash'
+  AND json_extract(value, '$.data.input.command') IS NOT NULL
+  AND messages.created_at >= strftime('%s', 'now', ?1)
+ORDER BY messages.created_at DESC
+`
+
+type GetBashCommandsRangeRow struct {
+	Command interface{} `json:"command"`
+}
+
+func (q *Queries) GetBashCommandsRange(ctx context.Context, strftime interface{}) ([]GetBashCommandsRangeRow, error) {
+	rows, err := q.query(ctx, q.getBashCommandsRangeStmt, getBashCommandsRange, strftime)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetBashCommandsRangeRow{}
+	for rows.Next() {
+		var i GetBashCommandsRangeRow
+		if err := rows.Scan(&i.Command); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getToolUsageRange = `-- name: GetToolUsageRange :many
+SELECT
+    json_extract(value, '$.data.name') as tool_name,
+    COUNT(*) as call_count
+FROM messages, json_each(parts)
+WHERE json_extract(value, '$.type') = 'tool_call'
+  AND json_extract(value, '$.data.name') IS NOT NULL
+  AND messages.created_at >= strftime('%s', 'now', ?1)
+GROUP BY tool_name
+ORDER BY call_count DESC
+`
+
+type GetToolUsageRangeRow struct {
+	ToolName  interface{} `json:"tool_name"`
+	CallCount int64       `json:"call_count"`
+}
+
+func (q *Queries) GetToolUsageRange(ctx context.Context, strftime interface{}) ([]GetToolUsageRangeRow, error) {
+	rows, err := q.query(ctx, q.getToolUsageRangeStmt, getToolUsageRange, strftime)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetToolUsageRangeRow{}
+	for rows.Next() {
+		var i GetToolUsageRangeRow
+		if err := rows.Scan(&i.ToolName, &i.CallCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
