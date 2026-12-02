@@ -1087,7 +1087,7 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 		slices.Contains(agent.AllowedTools, tools.GhToolName)
 
 	if slices.Contains(agent.AllowedTools, AgentToolName) {
-		agentTool, err := c.agentTool(ctx)
+		agentTool, err := c.agentTool(ctx, gitTooling, ghTooling)
 		if err != nil {
 			return nil, err
 		}
@@ -1177,13 +1177,13 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 	// until a repository exists, and remote operations stay disabled until
 	// the user configures an origin remote.
 	if gitTooling {
-		allTools = append(allTools, tools.NewGitTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Tools.Git, c.redactionPolicy, c.originPins))
+		allTools = append(allTools, tools.NewGitTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Tools.Git, c.redactionPolicy, c.originPins, isSubAgent))
 	}
 	if ghTooling {
 		// The mediated gh tool runs host-side with the host's GitHub
 		// credential, pinned to the workspace repository via an
 		// approved origin remote and host-injected --repo.
-		allTools = append(allTools, tools.NewGhTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Tools.Gh, c.redactionPolicy, c.originPins))
+		allTools = append(allTools, tools.NewGhTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Tools.Gh, c.redactionPolicy, c.originPins, isSubAgent))
 	}
 
 	// Add LSP tools if user has configured LSPs or auto_lsp is enabled (nil or true).

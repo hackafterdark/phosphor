@@ -65,5 +65,7 @@ func TestSetupAgents_DisabledGitKeepsGh(t *testing.T) {
 
 	readOnly := c.Agents[AgentTask]
 	require.False(t, slices.Contains(readOnly.AllowedTools, "git"))
-	require.False(t, slices.Contains(readOnly.AllowedTools, "gh"))
+	// gh reaches sub-agents (clamped read-only tool-side); git does not
+	// because it was disabled.
+	require.True(t, slices.Contains(readOnly.AllowedTools, "gh"))
 }

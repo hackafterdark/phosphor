@@ -44,7 +44,7 @@ type GitParams struct {
 }
 
 //go:embed git.md
-var gitDescription []byte
+var gitDescriptionRaw []byte
 
 // gitTier classifies how a validated invocation must be approved.
 type gitTier int
@@ -938,7 +938,19 @@ func (s *OriginPinStore) set(dir, url string) {
 	s.byDir[dir] = url
 }
 
-func NewGitTool(permissions permission.Service, workingDir string, gitCfg config.ToolGit, policy *Policy, pins *OriginPinStore) fantasy.AgentTool {
+func NewGitTool(permissions permission.Service, workingDir string, gitCfg config.ToolGit, policy *Policy, pins *OriginPinStore, readOnly bool) fantasy.AgentTool {
+	// Sub-agent instances are clamped to the read-only tier: code
+	// archaeology (log/diff/blame/show) is exactly what delegated search
+	// and bug-hunting tasks need, while the sub-agent read-only invariant
+	// keeps unattended sessions free to mutate repository state. The
+	// clamp rejects any invocation whose validated tier exceeds
+	// gitTierReadOnly, so argument-sensitive subcommands are judged on
+	// their computed tier (e.g. `branch --list` is allowed,
+	// `branch <name>` is not).
+	gitDescription := string(gitDescriptionRaw)
+	if readOnly {
+		gitDescription += "\n\nWhen running as a sub-agent, only read-only subcommands are available (status, log, diff, blame, show, shortlog, ls-files, ls-tree, branch listing, remote, tag listing, rev-parse); local and gated operations (add, commit, checkout, stash, fetch, pull, push, merge, rebase, reset, clean, init) are rejected."
+	}
 	absWorkingDir, err := filepath.Abs(workingDir)
 	if err != nil {
 		absWorkingDir = workingDir
@@ -962,7 +974,7 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 	pushPolicy := gitCfg.GitPushPolicy()
 	return fantasy.NewAgentTool(
 		GitToolName,
-		string(gitDescription),
+		gitDescription,
 		func(ctx context.Context, params GitParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			ctx, span := otel.StartSpan(ctx, "execute_tool "+GitToolName)
 			defer span.End()
@@ -975,6 +987,12 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 			argv, tier, err := validateGitInvocation(params.Subcommand, dropRepeatedSubcommand(params.Subcommand, params.Args), absWorkingDir)
 			if err != nil {
 				return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
+			}
+			if readOnly && tier > gitTierReadOnly {
+				return fantasy.NewTextErrorResponse(gitSteerError(fmt.Errorf(
+					"sub-agent git access is read-only: %q mutates repository state. Read-only subcommands available to sub-agents: status, log, diff, blame, show, shortlog, ls-files, ls-tree, branch listing, remote, tag listing, rev-parse",
+					params.Subcommand,
+				)).Error()), nil
 			}
 
 			// Greenfield workspaces may init; everything else requires

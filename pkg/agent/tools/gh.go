@@ -41,7 +41,7 @@ type GhParams struct {
 }
 
 //go:embed gh.md
-var ghDescription []byte
+var ghDescriptionRaw []byte
 
 type ghSpec struct {
 	boolFlags  []string
@@ -511,7 +511,15 @@ func ghWorkspaceRepo(ctx context.Context, dir, pinned string, approve func(url s
 	return repo, newPin, nil
 }
 
-func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.ToolGh, policy *Policy, pins *OriginPinStore) fantasy.AgentTool {
+func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.ToolGh, policy *Policy, pins *OriginPinStore, readOnly bool) fantasy.AgentTool {
+	// Sub-agent instances are clamped to the read-only tier, mirroring
+	// NewGitTool: views and CI inspection are useful for delegated
+	// research, while comments, PR creation, and dismissals are writes
+	// that must stay with the primary agent.
+	ghDescription := string(ghDescriptionRaw)
+	if readOnly {
+		ghDescription += "\n\nWhen running as a sub-agent, only read-only subcommands are available (pr view, pr list, pr checks, issue view, issue list, release view, run list, run view, workflow list, workflow view, code-scanning list); writes (pr create, pr comment, pr checkout, issue comment, code-scanning dismiss) are rejected."
+	}
 	absWorkingDir, err := filepath.Abs(workingDir)
 	if err != nil {
 		absWorkingDir = workingDir
@@ -544,6 +552,12 @@ func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.T
 			argvTail, tier, err := validateGhInvocation(params.Subcommand, dropRepeatedSubcommand(params.Subcommand, params.Args))
 			if err != nil {
 				return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
+			}
+			if readOnly && tier > gitTierReadOnly {
+				return fantasy.NewTextErrorResponse(gitSteerError(fmt.Errorf(
+					"sub-agent gh access is read-only: %q performs a write or checkout. Read-only subcommands available to sub-agents: pr view, pr list, pr checks, issue view, issue list, release view, run list, run view, workflow list, workflow view, code-scanning list",
+					params.Subcommand,
+				)).Error()), nil
 			}
 
 			// Symmetric secret gate: block writes whose title or body

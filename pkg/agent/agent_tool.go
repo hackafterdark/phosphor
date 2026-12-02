@@ -23,12 +23,22 @@ const (
 	AgentToolName = "agent"
 )
 
-func (c *coordinator) agentTool(ctx context.Context) (fantasy.AgentTool, error) {
+func (c *coordinator) agentTool(ctx context.Context, gitTooling, ghTooling bool) (fantasy.AgentTool, error) {
 	agentCfg, ok := c.cfg.Config().Agents[config.AgentTask]
 	if !ok {
 		return nil, errors.New("task agent not configured")
 	}
-	prompt, err := taskPrompt(prompt.WithWorkingDir(c.cfg.WorkingDir()))
+	prompt, err := taskPrompt(
+		prompt.WithWorkingDir(c.cfg.WorkingDir()),
+		prompt.WithStructuralSearchAvailable(StructuralSearchAvailable),
+		prompt.WithSemanticSearchAvailable(
+			c.cfg.Config().WorkspaceSearch != nil &&
+				c.cfg.Config().WorkspaceSearch.VectorEmbeddings != nil &&
+				(c.cfg.Config().WorkspaceSearch.VectorEmbeddings.Enabled || c.cfg.Config().WorkspaceSearch.VectorEmbeddings.AutoIndex),
+		),
+		prompt.WithGitTooling(gitTooling),
+		prompt.WithGhTooling(ghTooling),
+	)
 	if err != nil {
 		return nil, err
 	}

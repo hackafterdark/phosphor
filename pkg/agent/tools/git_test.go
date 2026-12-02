@@ -1613,7 +1613,7 @@ func TestGitToolPushApprovalTier(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repo, upstream := gitPushFixtureRepo(t)
 			perms := &gitPermRecorder{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
-			tool := NewGitTool(perms, repo, config.ToolGit{PushPolicy: tc.pushPolicy}, nil, NewOriginPinStore())
+			tool := NewGitTool(perms, repo, config.ToolGit{PushPolicy: tc.pushPolicy}, nil, NewOriginPinStore(), false)
 			ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
 
 			input, err := json.Marshal(GitParams{
@@ -1706,7 +1706,7 @@ func TestGitToolPinPersistsAcrossRebuild(t *testing.T) {
 	// Shared pin store survives tool rebuilds (as the coordinator holds it).
 	pins := NewOriginPinStore()
 	perms := &gitPermRecorder{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
-	tool1 := NewGitTool(perms, repo, config.ToolGit{PushPolicy: config.GitPushPolicyFeatureBranches}, nil, pins)
+	tool1 := NewGitTool(perms, repo, config.ToolGit{PushPolicy: config.GitPushPolicyFeatureBranches}, nil, pins, false)
 	sctx := context.WithValue(ctx, SessionIDContextKey, "test-session")
 	// Force seeding of the pin into the store on first use.
 	seed, _ := seedPinnedOrigin(ctx, repo)
@@ -1722,7 +1722,7 @@ func TestGitToolPinPersistsAcrossRebuild(t *testing.T) {
 	// A rebuilt instance with the shared store must NOT silently trust the
 	// changed origin: the pin approval (BypassShortcuts) must fire.
 	perms2 := &gitPermRecorder{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
-	tool2 := NewGitTool(perms2, repo, config.ToolGit{PushPolicy: config.GitPushPolicyFeatureBranches}, nil, pins)
+	tool2 := NewGitTool(perms2, repo, config.ToolGit{PushPolicy: config.GitPushPolicyFeatureBranches}, nil, pins, false)
 	// Commit so there is something to push, and set up the branch base.
 	_, code, err = gitExec(ctx, repo, 10*time.Second, "config", "user.email", "t@t")
 	require.NoError(t, err)
@@ -1768,7 +1768,7 @@ func TestGitToolRepeatedSubcommandNormalized(t *testing.T) {
 	require.Equal(t, 0, code)
 
 	perms := &gitPermRecorder{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
-	tool := NewGitTool(perms, repo, config.ToolGit{}, nil, NewOriginPinStore())
+	tool := NewGitTool(perms, repo, config.ToolGit{}, nil, NewOriginPinStore(), false)
 
 	// A model echoing the subcommand into args must be normalized, not
 	// rejected with the unsupported-operation steer.
@@ -1779,4 +1779,36 @@ func TestGitToolRepeatedSubcommandNormalized(t *testing.T) {
 	require.NotContains(t, resp.Content, "unsupported")
 	require.NotContains(t, resp.Content, "positional arguments")
 	require.Contains(t, resp.Content, "On branch")
+}
+
+func TestGitToolReadOnlyClamp(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+	repo := t.TempDir()
+	_, code, err := gitExec(ctx, repo, 10*time.Second, "init", ".")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+
+	perms := &gitPermRecorder{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
+	tool := NewGitTool(perms, repo, config.ToolGit{}, nil, NewOriginPinStore(), true)
+
+	run := func(sub string, args []string) string {
+		input, err := json.Marshal(GitParams{Subcommand: sub, Args: args})
+		require.NoError(t, err)
+		resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "c", Name: GitToolName, Input: string(input)})
+		require.NoError(t, err)
+		return resp.Content
+	}
+
+	// Read-only invocations, including argument-sensitive listings, run.
+	require.NotContains(t, run("status", nil), "read-only")
+	require.NotContains(t, run("branch", []string{"--list"}), "read-only")
+	// Local-tier operations are rejected before any execution.
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "f.txt"), []byte("x"), 0o644))
+	require.Contains(t, run("add", []string{"f.txt"}), "read-only")
+	require.Contains(t, run("commit", []string{"-m", "x"}), "read-only")
+	// Branch creation upgrades to local tier and is rejected; listing is not.
+	require.Contains(t, run("branch", []string{"feat/x"}), "read-only")
 }

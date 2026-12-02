@@ -724,7 +724,7 @@ func TestConfig_setupAgentsWithNoDisabledTools(t *testing.T) {
 
 	taskAgent, ok := cfg.Agents[AgentTask]
 	require.True(t, ok)
-	assert.Equal(t, []string{"glob", "grep", "ls", "structural_search", "sourcegraph", "memory_search", "memory_read", "view"}, taskAgent.AllowedTools)
+	assert.Equal(t, []string{"git", "gh", "glob", "grep", "ls", "structural_search", "sourcegraph", "workspace_search", "memory_search", "memory_read", "view"}, taskAgent.AllowedTools)
 }
 
 func TestConfig_setupAgentsWithDisabledTools(t *testing.T) {
@@ -746,7 +746,7 @@ func TestConfig_setupAgentsWithDisabledTools(t *testing.T) {
 
 	taskAgent, ok := cfg.Agents[AgentTask]
 	require.True(t, ok)
-	assert.Equal(t, []string{"glob", "ls", "structural_search", "sourcegraph", "memory_search", "memory_read", "view"}, taskAgent.AllowedTools)
+	assert.Equal(t, []string{"git", "gh", "glob", "ls", "structural_search", "sourcegraph", "workspace_search", "memory_search", "memory_read", "view"}, taskAgent.AllowedTools)
 }
 
 func TestConfig_setupAgentsWithGitGhDisabled(t *testing.T) {
@@ -781,6 +781,9 @@ func TestConfig_setupAgentsWithEveryReadOnlyToolDisabled(t *testing.T) {
 				"sourcegraph",
 				"view",
 				"structural_search",
+				"workspace_search",
+				"git",
+				"gh",
 			},
 		},
 	}
@@ -788,7 +791,7 @@ func TestConfig_setupAgentsWithEveryReadOnlyToolDisabled(t *testing.T) {
 	cfg.SetupAgents()
 	systemAgent, ok := cfg.Agents[AgentSystem]
 	require.True(t, ok)
-	assert.Equal(t, []string{"agent", "bash", "phosphor_info", "phosphor_logs", "phosphor_trace", "job_output", "job_kill", "download", "edit", "multiedit", "update_goal", "lsp_diagnostics", "lsp_references", "lsp_restart", "fetch", "agentic_fetch", "git", "gh", "scan_secrets", "reload_queries", "semantic_search", "workspace_search", "memory", "memory_search", "memory_read", "todos", "write", "append", "list_mcp_resources", "read_mcp_resource", "tool_search"}, systemAgent.AllowedTools)
+	assert.Equal(t, []string{"agent", "bash", "phosphor_info", "phosphor_logs", "phosphor_trace", "job_output", "job_kill", "download", "edit", "multiedit", "update_goal", "lsp_diagnostics", "lsp_references", "lsp_restart", "fetch", "agentic_fetch", "scan_secrets", "reload_queries", "semantic_search", "memory", "memory_search", "memory_read", "todos", "write", "append", "list_mcp_resources", "read_mcp_resource", "tool_search"}, systemAgent.AllowedTools)
 
 	taskAgent, ok := cfg.Agents[AgentTask]
 	require.True(t, ok)
