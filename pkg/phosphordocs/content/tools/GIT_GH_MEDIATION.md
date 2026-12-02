@@ -193,6 +193,15 @@ override unambiguously selects the credential. The token value lives in
 the environment, never in the config file, and is never logged or
 returned to the model.
 
+Setting `token_env` is not by itself a guarantee: if the named variable
+is empty (or the template resolves to a name that does not exist), `gh`
+falls back to host authentication with a warning. Verify the resolved
+variable name and confirm its token is nonempty before relying on the
+restriction, especially for unattended jobs. `$(cmd)` values are
+rejected — `token_env` is resolved while the workspace is still
+untrusted, so workspace config can never run a shell command at load
+time.
+
 The bash tool's environment is allowlisted, so the token variable is
 automatically invisible to sandboxed and escalated shell commands —
 unless you deliberately list it in `tools.bash.allowed_env`, which you

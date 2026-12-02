@@ -145,13 +145,23 @@ trust line for this setup:
   write`, no `workflows`, no admin) from the named environment variable
   instead. The token value lives in the environment, never in the config
   file, and is never logged or returned to the model. The `token_env`
-  value itself supports the same shell-style forms as provider
-  `api_key` — `"$VAR"`, `$(cmd)` — resolved at load time; the resolved
+  value itself may use the same variable forms as provider `api_key` —
+  `NAME`, `"$VAR"`, `"${VAR}"` — resolved at load time; the resolved
   value is the variable *name*, and the token is read fresh from that
   variable on every `gh` call. The bare name shown above is equivalent
   and recommended; the template forms are for setups that select the
   variable indirectly, e.g. `"token_env": "$PHOSPHOR_GH_TOKEN_NAME"`
   where `PHOSPHOR_GH_TOKEN_NAME` itself holds `PHOSPHOR_GH_TOKEN`.
+  Command substitution (`$(cmd)`) is rejected outright: the value is
+  resolved while the repository is still untrusted, so a workspace
+  config file must never be able to run a shell command at load time.
+
+  Setting `token_env` is not by itself a guarantee. If the selector
+  variable is unset, resolves to a name that does not exist, or names a
+  variable whose token is empty, `gh` falls back to host authentication
+  with a warning. Before relying on the restriction — especially for
+  unattended jobs — verify the resolved variable name and confirm its
+  token is nonempty.
 
   This is the one optional-looking line that matters most in a high-trust
   setup: `sandbox_mode`, `banned_commands`, and `trust_toolchain_caches`

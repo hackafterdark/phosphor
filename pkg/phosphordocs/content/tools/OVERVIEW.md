@@ -20,7 +20,7 @@ Phosphor provides a comprehensive suite of agent tools organized by function. Ea
 
 | Tool | Description |
 |------|-------------|
-| `bash` | Execute shell commands with background execution support, output truncation, and path validation. Standalone `grep`/`rg`/`find` calls carry an FYI advisory pointing at the first-class search tools; grep inside a pipeline is legitimate and unflagged. |
+| `bash` | Execute shell commands with background execution support, output truncation, and path validation. `grep`/`rg`/`find` used as the leading program carry an FYI advisory pointing at the first-class search tools; search commands elsewhere in a pipeline, substitution, or quoted argument are legitimate and unflagged. |
 | `git` | Mediated Git operations pinned to the workspace repository, host-side with neutralized config and tiered approvals. See [Mediated git and gh tools](GIT_GH_MEDIATION.md). |
 | `gh` | Mediated GitHub operations pinned to the workspace repository via host-injected `--repo`, with untrusted-output wrapping. See [Mediated git and gh tools](GIT_GH_MEDIATION.md). |
 
@@ -57,7 +57,10 @@ Phosphor provides a comprehensive suite of agent tools organized by function. Ea
 | `workspace_search` | Search the workspace FTS5 index for code symbols and document text. Instant, zero API calls. |
 
 Indexing is configured via `workspace_search.fulltext.enabled` (default
-`false`); once enabled, auto-indexing keeps the index fresh automatically.
+`false`). Auto-indexing follows `enabled` by default, but can be turned
+off independently with `workspace_search.fulltext.auto_index` — when
+that is explicitly `false`, the index stays as-is and search results
+can go stale.
 
 ## Workspace Search
 

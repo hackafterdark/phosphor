@@ -692,10 +692,12 @@ pathguard. The gate runs ahead of path confinement so the refusal is
 always the marker + exit-126 contract rather than a confusing path-guard
 parse of host-shell arguments.
 
-**Toolchain caches (opt-in).** A cache directory is trusted input for every
-future build, so widening the writable set to language-runtime caches is an
-explicit decision, never a silent default. With
-`tools.bash.trust_toolchain_caches: true`, the sandbox and the in-process
+**Toolchain caches (default-on).** A cache directory is trusted input for every
+future build, so widening the writable set to language-runtime caches is a
+consequential decision. The default is `true` so everyday builds stay inside
+the sandbox instead of raising escalation prompts; set
+`tools.bash.trust_toolchain_caches: false` to route cache access back through
+per-command escalation. When trust is on, the sandbox and the in-process
 pathguard both trust the narrowed cache roots — `~/.npm`, `~/.cache/pip`,
 `~/.cache/uv`, `~/.cache/ccache`, `~/.cargo/registry`, `~/.cargo/git`,
 `~/.m2/repository`, `~/.gradle/caches`, `~/.gradle/wrapper`,
@@ -730,9 +732,10 @@ afterwards). One cache carries executable configuration: the granted
 `~/.cache/ccache` includes `$CCACHE_DIR/ccache.conf`, whose
 `prefix_command`/`prefix_command_cpp` options run arbitrary programs on
 every cached compile — a writable cache is genuinely trusted input for
-every future host build, which is exactly why this flag stays default-off.
-Default false;
-a workspace config cannot enable it if the operator floor leaves it off.
+every future host build, which is the tradeoff the default accepts in
+exchange for builds that stay inside the sandbox. Default true; set it
+false to force cache access through per-command escalation, and once the
+operator floor sets it false a workspace config cannot reopen it.
 Security-relevant home paths (`~/.ssh`, `~/.aws`, browser profiles) stay
 outside the writable set either way; extra readable/writable roots can be
 added with `tools.bash.trusted_extra_roots`. That list is guard-railed at
