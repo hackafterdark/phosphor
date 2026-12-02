@@ -90,6 +90,26 @@ type Backend struct {
 	// once the daemon has served a client (teardown already shuts down
 	// on the last workspace release).
 	idleTimer *time.Timer
+
+	// pathLocks serialises the resolve-check-create-index sequence
+	// per raw path. filepath.EvalSymlinks can fail transiently (for
+	// example while sandbox ACLs change on Windows), and its cleaned
+	// fallback is a different key than the canonical one — without
+	// serialisation, two callers for the same path can compute
+	// different keys and both create a workspace.
+	pathLocks sync.Map
+}
+
+// lockPath serialises workspace creation for an identical raw path and
+// returns the unlock function. It is best-effort by design: the second
+// layer of dedup — the index re-check inside CreateWorkspace — still
+// runs under b.mu, so even unmatched keys are re-verified before an
+// index write.
+func (b *Backend) lockPath(path string) func() {
+	mu := new(sync.Mutex)
+	actual, _ := b.pathLocks.LoadOrStore(path, mu)
+	actual.(*sync.Mutex).Lock()
+	return func() { actual.(*sync.Mutex).Unlock() }
 }
 
 // clientState tracks one client's claim on a workspace.
@@ -360,6 +380,15 @@ func (b *Backend) CreateWorkspace(args proto.Workspace) (*Workspace, proto.Works
 	if err != nil {
 		return nil, proto.Workspace{}, err
 	}
+
+	// Serialise per path (normalised, so relative spellings of the
+	// same directory share one lane) until the workspace is indexed.
+	lockKey := args.Path
+	if abs, aerr := filepath.Abs(args.Path); aerr == nil {
+		lockKey = abs
+	}
+	unlock := b.lockPath(lockKey)
+	defer unlock()
 
 	key, err := resolveWorkspaceKey(args.Path)
 	if err != nil {
