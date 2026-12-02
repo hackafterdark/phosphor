@@ -35,4 +35,13 @@ func TestIndexerSkipsUnreadableDirs(t *testing.T) {
 
 	docs, _ := store.CountDocs(ctx)
 	require.Equal(t, 1, docs, "readable file must still be indexed")
+
+	// A partial walk must not reconcile: a row for a file that the
+	// walk could not see (and so could not confirm still exists) has
+	// to survive until a clean walk runs.
+	require.NoError(t, store.UpsertFileHash(ctx, filepath.Join("secret", "notes.txt"), "deadbeef"))
+	require.NoError(t, indexer.IndexWorkspace(ctx, dir, nil))
+	_, ok, err := store.GetFileHash(ctx, filepath.Join("secret", "notes.txt"))
+	require.NoError(t, err)
+	require.True(t, ok, "partial walk must not prune rows under skipped paths")
 }
