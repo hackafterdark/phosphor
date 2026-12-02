@@ -48,6 +48,10 @@ Returns up to `limit` results, each containing:
 3. Both are stored in an FTS5 virtual table (`symbols_fts` and `docs_fts`).
 4. Searches use SQLite FTS5 match queries — instant, local, zero API calls.
 5. File watcher with configurable debounce keeps the index up-to-date.
+6. Unreadable files and directories encountered during the walk are skipped
+   with a warning; they never fail the overall build, so a stray
+   permission-restricted tree (e.g. leftover benchmark artifacts) cannot
+   block indexing of the rest of the workspace.
 
 ## Tips
 

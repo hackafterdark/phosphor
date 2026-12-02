@@ -119,6 +119,8 @@ When a job run fails, the failure count is tracked. If `failure_threshold` is se
 
 **Scheduled jobs always run in yolo mode.** This is critical because jobs execute unattended — there is no human to approve permission prompts. The cron service sets `SkipPermissionRequests = true` on the config store before each job run and restores the previous value afterward. This ensures the agent can freely use all tools (bash, write, edit, etc.) without being blocked by confirmation dialogs.
 
+The one prompt YOLO cannot bypass is the sandbox-escalation prompt ("Run command outside the sandbox"). In an unattended run there is no one to answer it, so the request fails closed: the command stays denied and the job continues. If your job's toolchain legitimately needs unsandboxed access, pre-grant it once, operator-side, via `tools.bash.auto_escalate_commands` — see [security/CONFIGURATION.md](../security/CONFIGURATION.md#how-a-request-is-evaluated).
+
 ## Example Job
 
 ```markdown

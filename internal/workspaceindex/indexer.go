@@ -77,7 +77,19 @@ func (i *Indexer) IndexWorkspace(ctx context.Context, rootDir string, excludePat
 	keep := make(map[string]bool)
 	walkErr := filepath.WalkDir(rootDir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
-			return err
+			// A per-entry error (unreadable directory or file, a tree that
+			// appeared to vanish mid-walk) must never fail the whole build:
+			// skip it and keep indexing the rest of the workspace. Errors
+			// for the root itself still abort the walk.
+			if path == rootDir {
+				return err
+			}
+			slog.Warn("Workspace index: skipping unreadable path",
+				"path", path, "error", err)
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		if d.IsDir() {
 			if i.skipDirs[d.Name()] {
