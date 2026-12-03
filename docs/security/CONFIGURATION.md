@@ -95,6 +95,7 @@ decides; everything else falls through to the interactive prompt:
 | # | Layer | Source | Granularity | Lifetime |
 |---|-------|--------|-------------|----------|
 | 1 | YOLO mode | `--yolo` / `ctrl+y` | every tool | session |
+| 1 | Cron / scheduled jobs | cron service forces YOLO per job | every tool | per job run |
 | 2 | Tool allow-list | `permissions.allowed_tools` | tool (or tool+action) | persists |
 | 3 | Command allow-list | `permissions.allow_commands` | argv prefix, deny-by-default | persists |
 | 4 | Hook pre-approval | `PreToolUse` hook returning `allow` | per tool call | per call |
@@ -104,6 +105,46 @@ decides; everything else falls through to the interactive prompt:
 Regardless of where the decision lands, the enforcement layer (sandbox,
 pathguard, banned commands, escalation carve-out) evaluates the *same*
 command on its own terms — a granted prompt is never a granted boundary.
+
+```mermaid
+flowchart TD
+    A[Tool call issued by the agent] --> B{Consent layer}
+    B -- allowed_tools / allow_commands / yolo / session grant --> C[Runs without a prompt]
+    B -- nothing matches --> P["Interactive User Prompt: approve this tool call?"]
+    P -- denied --> X[Blocked]
+    P -- approved --> D
+    C --> D{Enforcement layer}
+    D --> E[pathguard: workspace confinement]
+    D --> F[banned-command checks]
+    D --> G[kernel sandbox: confined exec]
+    G -- sandbox denial --> H[Tool result marked sandbox-denial:]
+    H --> I{Command on tools.bash.auto_escalate_commands?}
+    I -- yes --> J[Runs unsandboxed, logged at warn level]
+    I -- no --> K["Interactive User Prompt: Run command outside the sandbox?"]
+    K -- approved --> J
+    K -- denied --> L[Stays denied]
+
+    style P fill:#4c3d00,stroke:#f0b429,stroke-width:2px,color:#ffffff
+    style K fill:#4c3d00,stroke:#f0b429,stroke-width:2px,color:#ffffff
+```
+
+Note that the escalation branch (bottom right) sits *after* consent and is
+gated by its own allow-list, `tools.bash.auto_escalate_commands`. It is
+commonly misread: "escalate" refers to crossing the *sandbox* boundary, not
+to raising a dialog. Listing a command there **removes** the escalation
+prompt — the operator pre-granted the unsandboxed run at config time
+(`bash.go` logs `Auto-approved sandbox escalation for allowlisted
+command`). Commands *not* on the list get the prompt
+"Run command outside the sandbox: …", and that prompt is the one dialog
+**no** consent shortcut bypasses: YOLO mode, tool allow-lists, hook
+pre-approvals, and session grants never grant an unsandboxed run.
+
+Cron/scheduled jobs sit on the consent layer exactly like YOLO: the cron
+service force-enables YOLO for every job run (there is no human to answer
+prompts), so *unattended mode = YOLO* for all consent decisions. If such a
+run reaches the escalation prompt, there is no one to approve it — the
+request fails closed (the command stays denied and the job continues),
+which is why `auto_escalate_commands` matters doubly for scheduled work.
 
 ### Allowing Tools
 
@@ -129,6 +170,15 @@ permissions, list them in `permissions.allowed_tools`:
 Tools listed here will execute without a permission prompt. All other tools
 will still require approval. Use this with care — only whitelist read-only
 or low-risk tools.
+
+There are **no default allow-lists**: `allowed_tools` and `allow_commands`
+start empty, and everything prompts (see *Defaults and Session Grants*
+above). The natural way to build them is to work interactively first: each
+prompt names the tool and action you're being asked about, and if you find
+yourself approving the same tool or command over and over, those are exactly
+the entries to add to the config. Session grants are session-scoped and
+reset at session end; a persistent config is the only way to carry a grant
+into headless or cron runs.
 
 ### Allowing Commands
 
@@ -568,10 +618,9 @@ with kernel primitives instead of relying only on in-process guards:
     "bash": {
       "sandbox_mode": "workspace",
       "sandbox_limits": {
-        "max_procs": 512,
         "max_file_mb": 1024
       },
-      "trust_toolchain_caches": false,
+      "trust_toolchain_caches": true,
       "auto_escalate_commands": ["git", "gh", "go"]
     }
   }
@@ -581,10 +630,10 @@ with kernel primitives instead of relying only on in-process guards:
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `sandbox_mode` | `string` | `workspace` | `off`, `workspace` (confine the filesystem kernel-side, degrade to in-process guards with a visible warning when unavailable), or `strict` (refuse to exec when enforcement cannot attach). Unset or invalid values run `workspace`; opt out explicitly with `off`. |
-| `sandbox_limits.max_procs` | `uint64` | `0` | `RLIMIT_NPROC` cap. The kernel enforces it per-user (against all processes of the real UID), not per-subtree. `0` means no limit. |
+| `sandbox_limits.max_procs` | `uint64` | `0` | `RLIMIT_NPROC` cap. The kernel enforces it per-user (against all processes of the real UID), not per-subtree — the cap must stay well above the host's normal thread usage or sandboxed builds fail to spawn threads. `0` means no limit. |
 | `sandbox_limits.max_file_mb` | `uint64` | `0` | `RLIMIT_FSIZE` cap, in MB, for files sandboxed children may create. `0` means no limit. |
-| `trust_toolchain_caches` | `bool` | `false` | Trust the language-runtime cache roots and `GOMODCACHE` for bash path access. `false` because caches seed future builds, so widening them is an explicit opt-in. |
-| `auto_escalate_commands` | `[]string` | none | Commands whose sandbox-escalation requests are granted without prompting. Entries follow the `permissions.allow_commands` syntax (`git`, `go build`); a compound command matches only when every program is covered. Operator-only: a workspace may narrow the list but never widen it. |
+| `trust_toolchain_caches` | `bool` | `true` | Trust the language-runtime cache roots and `GOMODCACHE` for bash path access. Default `true` so everyday builds stay inside the sandbox instead of raising escalation prompts; set `false` to route cache access back through per-command escalation. |
+| `auto_escalate_commands` | `[]string` | none | Commands whose sandbox-escalation requests are granted without prompting — listing a command here *removes* the escalation prompt; unlisted commands always prompt. Entries follow the `permissions.allow_commands` syntax (`git`, `go build`); a compound command matches only when every program is covered. Populate it with your language's toolchain (`npm`, `python`, `pytest`, …), not just `go`. Operator-only: a workspace may narrow the list but never widen it. |
 
 Per-platform enforcement:
 
@@ -643,10 +692,12 @@ pathguard. The gate runs ahead of path confinement so the refusal is
 always the marker + exit-126 contract rather than a confusing path-guard
 parse of host-shell arguments.
 
-**Toolchain caches (opt-in).** A cache directory is trusted input for every
-future build, so widening the writable set to language-runtime caches is an
-explicit decision, never a silent default. With
-`tools.bash.trust_toolchain_caches: true`, the sandbox and the in-process
+**Toolchain caches (default-on).** A cache directory is trusted input for every
+future build, so widening the writable set to language-runtime caches is a
+consequential decision. The default is `true` so everyday builds stay inside
+the sandbox instead of raising escalation prompts; set
+`tools.bash.trust_toolchain_caches: false` to route cache access back through
+per-command escalation. When trust is on, the sandbox and the in-process
 pathguard both trust the narrowed cache roots — `~/.npm`, `~/.cache/pip`,
 `~/.cache/uv`, `~/.cache/ccache`, `~/.cargo/registry`, `~/.cargo/git`,
 `~/.m2/repository`, `~/.gradle/caches`, `~/.gradle/wrapper`,
@@ -681,9 +732,10 @@ afterwards). One cache carries executable configuration: the granted
 `~/.cache/ccache` includes `$CCACHE_DIR/ccache.conf`, whose
 `prefix_command`/`prefix_command_cpp` options run arbitrary programs on
 every cached compile — a writable cache is genuinely trusted input for
-every future host build, which is exactly why this flag stays default-off.
-Default false;
-a workspace config cannot enable it if the operator floor leaves it off.
+every future host build, which is the tradeoff the default accepts in
+exchange for builds that stay inside the sandbox. Default true; set it
+false to force cache access through per-command escalation, and once the
+operator floor sets it false a workspace config cannot reopen it.
 Security-relevant home paths (`~/.ssh`, `~/.aws`, browser profiles) stay
 outside the writable set either way; extra readable/writable roots can be
 added with `tools.bash.trusted_extra_roots`. That list is guard-railed at

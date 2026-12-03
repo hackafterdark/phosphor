@@ -30,7 +30,7 @@ Every opt-in below silences prompts. Not one of them relaxes a boundary.
 flowchart TD
     A[bash command issued by the agent] --> B{Consent layer}
     B -- allowed_tools / allow_commands / yolo / session grant --> C[Runs without a prompt]
-    B -- nothing matches --> P[Interactive prompt to you]
+    B -- nothing matches --> P["Interactive User Prompt: approve this tool call?"]
     P -- denied --> X[Command blocked]
     P -- approved --> D
     C --> D{Enforcement layer}
@@ -38,6 +38,8 @@ flowchart TD
     D --> F[banned-command checks]
     D --> G[kernel sandbox: confined exec]
     G -- request denied --> H[sandbox-denial marker returned to the agent]
+
+    style P fill:#4c3d00,stroke:#f0b429,stroke-width:2px,color:#ffffff
 ```
 
 The enforcement layer evaluates the *same* command on its own terms
@@ -69,7 +71,7 @@ trust line for this setup:
       "auto_escalate_commands": ["go", "grep", "tail", "head"],
       "banned_commands": ["git", "gh"],
       "trust_toolchain_caches": true,
-      "sandbox_limits": { "max_procs": 512, "max_file_mb": 1024 }
+      "sandbox_limits": { "max_file_mb": 1024 }
     },
     "git": {
       "push_policy": "feature_branches"
@@ -98,7 +100,13 @@ trust line for this setup:
   without reading their arguments. Prefix entries for finer control —
   `["go build", "go test"]` pre-approves those but still prompts for
   `go run <anything>`. Compound commands (`grep a f && tail g`) are covered
-  only when *every* program matches.
+  only when *every* program matches. Despite the name, this list *removes*
+  the escalation prompt rather than raising one — "escalate" refers to
+  crossing the sandbox boundary, not to a dialog (see
+  [security/CONFIGURATION.md](security/CONFIGURATION.md#how-a-request-is-evaluated)).
+  The list is per-language: in a Node repo use `npm`/`node`/`npx`, in
+  Python `python`/`pip`/`pytest` — whatever toolchain legitimately touches
+  paths outside the workspace.
 - **`banned_commands: ["git", "gh"]`** — extends the built-in deny list:
   these program names are *hard-denied* in `bash`, no prompt, no
   escalation, headless or interactive. This is the strictest git/gh
@@ -108,14 +116,21 @@ trust line for this setup:
   (`git clone`, `git submodule`, raw `gh api`) need `git`/`gh` removed
   from this list for the duration — and even then the raw tier-gating
   below still applies.
-- **`trust_toolchain_caches: true`** — widens the writable path set to the
+- **`trust_toolchain_caches: true`** — the default posture, stated here so
+  the file is self-documenting. It widens the writable path set to the
   language-runtime cache roots (`~/.npm`, `~/.cache/pip`, `~/.cargo/...`,
   `~/.m2/repository`, `~/.gradle/...`) plus `GOMODCACHE`, so workspace
-  builds keep working inside the sandbox. Security-relevant home paths
+  builds keep working inside the sandbox. Set it to `false` to route cache
+  access back through per-command escalation. Security-relevant home paths
   (`~/.ssh`, `~/.aws`, browser profiles) stay outside the writable set
   either way.
 - **`sandbox_limits`** — optional kernel resource caps so a runaway build
-  can't fork-bomb or fill your disk. Omit for no caps.
+  can't fork-bomb or fill your disk. Omit for no caps. Prefer
+  `max_file_mb` over `max_procs`: `RLIMIT_NPROC` counts *every* thread of
+  your real UID (including the editor, LSP, and browser you already run),
+  so a cap near your host's normal thread count makes sandboxed builds
+  fail to spawn threads. Phosphor warns at startup when `max_procs` is
+  too close to current usage; omit it unless you need the guard.
 - **`tools.git.push_policy: "feature_branches"`** — how the mediated `git`
   tool approves pushes. The default `"prompt"` gates every push (and fails
   closed headless); `"feature_branches"` lets YOLO and headless runs push
@@ -129,7 +144,35 @@ trust line for this setup:
   fine-grained PAT (recommended: `contents: write`, `pull_requests:
   write`, no `workflows`, no admin) from the named environment variable
   instead. The token value lives in the environment, never in the config
-  file, and is never logged or returned to the model.
+  file, and is never logged or returned to the model. The `token_env`
+  value itself may use the same variable forms as provider `api_key` —
+  `NAME`, `"$VAR"`, `"${VAR}"` — resolved at load time; the resolved
+  value is the variable *name*, and the token is read fresh from that
+  variable on every `gh` call. The bare name shown above is equivalent
+  and recommended; the template forms are for setups that select the
+  variable indirectly, e.g. `"token_env": "$PHOSPHOR_GH_TOKEN_NAME"`
+  where `PHOSPHOR_GH_TOKEN_NAME` itself holds `PHOSPHOR_GH_TOKEN`.
+  Command substitution (`$(cmd)`) is rejected outright: the value is
+  resolved while the repository is still untrusted, so a workspace
+  config file must never be able to run a shell command at load time.
+
+  Setting `token_env` is not by itself a guarantee. If the selector
+  variable is unset, resolves to a name that does not exist, or names a
+  variable whose token is empty, `gh` falls back to host authentication
+  with a warning. Before relying on the restriction — especially for
+  unattended jobs — verify the resolved variable name and confirm its
+  token is nonempty.
+
+  This is the one optional-looking line that matters most in a high-trust
+  setup: `sandbox_mode`, `banned_commands`, and `trust_toolchain_caches`
+  protect your *machine*, while `token_env` is the only control protecting
+  your *GitHub account*. Unset, `gh` falls back to your `gh auth login`
+  state — usually a token spanning every repo you can access. The
+  mediated tool gates *which operations* run; `token_env` gates *what the
+  credential can reach*, and it is the guard that still stands if a
+  prompt-injected run slips past the tier gates. An interactive session
+  would notice a rogue push; a cron job would not — and the credential
+  doesn't care which mode it's used in.
 
 ### Project config — the consent shortcuts
 
@@ -227,6 +270,8 @@ flowchart TD
     D -- no --> F[Explicit per-command prompt: Run command outside the sandbox]
     F -- approved --> E
     F -- denied --> G[Stays denied]
+
+    style F fill:#4c3d00,stroke:#f0b429,stroke-width:2px,color:#ffffff
 ```
 
 Three properties worth internalizing:

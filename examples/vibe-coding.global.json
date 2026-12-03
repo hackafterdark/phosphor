@@ -8,7 +8,6 @@
       "banned_commands": ["git", "gh"],
       "trust_toolchain_caches": true,
       "sandbox_limits": {
-        "max_procs": 512,
         "max_file_mb": 1024
       }
     },

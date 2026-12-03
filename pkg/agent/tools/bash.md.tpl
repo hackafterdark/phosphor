@@ -30,7 +30,7 @@ Common shell builtins and core utils available on Windows.
 - **SANDBOX ESCALATION**: If a command is denied by the sandbox (the output is marked `sandbox-denial:`), and it genuinely cannot run inside the sandbox, retry it once with `sandbox="escalate"`. The user is asked to approve running that single command unsandboxed; never request escalation preemptively, and never escalate for commands that can be rewritten to stay inside the workspace.
 {{- end }}
 {{- if .RgAvailable }}
-- Ripgrep (`rg`) is available; prefer it over `grep` for faster, more intuitive searching
+- Ripgrep (`rg`) is available; prefer it over `grep` for faster, more intuitive searching. For searching workspace file contents, use the `grep` tool instead of shell `grep`/`rg`/`find` — standalone search commands are flagged in the output; raw `rg` earns its place only for regex or streaming pipelines the `grep` tool cannot express
 {{- end }}
 </usage_notes>
 

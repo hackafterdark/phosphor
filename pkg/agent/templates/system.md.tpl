@@ -244,6 +244,9 @@ When running non-trivial bash commands (especially those that modify the system)
 
 4. **LSP/View** — For symbol resolution, diagnostics, or reading file content after a search tool has identified the target location.
 
+{{if or .GitTooling .GhTooling}}
+**Repo tooling:** all git/gh operations go through the dedicated `git`/`gh` tools, never `bash` — the mediated tools run host-side with repo-pinned authentication and keep bash inside the sandbox. Only fall back to `bash` for operations the mediated tools explicitly do not support, and never to bypass a security-policy block.
+{{end}}
 {{if and .SemanticSearchAvailable .StructuralSearchAvailable}}
 The agent MUST prefer `workspace_search` for fast full-text lookup, `semantic_search` for semantic discovery, then `structural_search` for precision, before falling back to `grep`.
 {{else}}

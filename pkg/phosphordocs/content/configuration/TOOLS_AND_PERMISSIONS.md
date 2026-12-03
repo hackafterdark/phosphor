@@ -43,8 +43,8 @@ The `tools` section configures per-tool security posture:
       "allow_inline_execution": false,
       "trusted_extra_roots": ["D:/shared-build-cache"],
       "sandbox_mode": "workspace",
-      "sandbox_limits": { "max_procs": 512, "max_file_mb": 1024 },
-      "trust_toolchain_caches": false,
+      "sandbox_limits": { "max_file_mb": 1024 },
+      "trust_toolchain_caches": true,
       "network": {
         "enabled": true,
         "allowed_commands": ["git", "ping"],
@@ -75,7 +75,7 @@ The `tools` section configures per-tool security posture:
 | `trusted_extra_roots` | string[] | Additional paths the sandbox trusts |
 | `sandbox_mode` | string | Kernel sandbox mode for bash children — see below |
 | `sandbox_limits` | object | Process/file limits for kernel sandbox |
-| `trust_toolchain_caches` | bool | `true` allows toolchain cache access |
+| `trust_toolchain_caches` | bool | Defaults to `true` (toolchain cache access trusted); `false` routes cache access through per-command sandbox escalation |
 | `network.enabled` | bool | `true` enables network access for bash |
 | `network.allowed_commands` | string[] | Commands allowed to use network |
 | `network.host_allowlist` | string[] | Hosts reachable via network |

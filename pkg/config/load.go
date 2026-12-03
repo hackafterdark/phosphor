@@ -193,6 +193,13 @@ func Load(workingDir, dataDir string, debug bool) (*ConfigStore, error) {
 	store.reloadMu.Lock()
 	defer store.reloadMu.Unlock()
 
+	// Resolve the gh token_env reference so it accepts the same
+	// shell-style value forms as provider api_key ($VAR, $(cmd),
+	// ${VAR:?msg}). Only the variable *name* is resolved here; the token
+	// value itself stays in the environment and is read fresh on every
+	// gh invocation, so it never enters the config.
+	resolveGhTokenEnv(cfg, valueResolver)
+
 	if err := cfg.configureProviders(context.Background(), store, env, valueResolver, store.knownProviders); err != nil {
 		return nil, fmt.Errorf("failed to configure providers: %w", err)
 	}
@@ -226,6 +233,50 @@ func mustMarshalConfig(cfg *Config) []byte {
 		return []byte("{}")
 	}
 	return data
+}
+
+// resolveGhTokenEnv resolves the tools.gh.token_env reference through the
+// shell-variable resolver so it accepts the same variable forms as
+// provider api_key: NAME, $NAME, and ${NAME}. The resolved value is the
+// environment variable *name*; the token itself stays in the environment
+// and is read fresh on every gh invocation, keeping it out of the config.
+// Command substitution — $(cmd) or backticks — is rejected before any
+// resolution happens: repository-supplied config must never cause a shell
+// command to run at load time, before the workspace trust gate is reached.
+// Resolution failure (or a resolved empty name) disables the override with
+// a warning, falling back to host authentication; only the reason kind is
+// logged, since a failing template may itself emit the secret.
+func resolveGhTokenEnv(cfg *Config, resolver VariableResolver) {
+	if cfg.Tools.Gh.TokenEnv == "" {
+		return
+	}
+	if ghTokenEnvExecutes(cfg.Tools.Gh.TokenEnv) {
+		slog.Warn("Ignoring gh token_env with command substitution; falling back to host authentication",
+			"reason", "command substitution is not allowed for token_env")
+		cfg.Tools.Gh.TokenEnv = ""
+		return
+	}
+	resolved, err := resolver.ResolveValue(cfg.Tools.Gh.TokenEnv)
+	if err != nil {
+		slog.Warn("Failed to resolve gh token_env; falling back to host authentication",
+			"error_kind", fmt.Sprintf("%T", err))
+		cfg.Tools.Gh.TokenEnv = ""
+		return
+	}
+	if resolved == "" {
+		slog.Warn("gh token_env resolved to an empty name; falling back to host authentication",
+			"config_key", "tools.gh.token_env")
+		cfg.Tools.Gh.TokenEnv = ""
+		return
+	}
+	cfg.Tools.Gh.TokenEnv = resolved
+}
+
+// ghTokenEnvExecutes reports whether a token_env value would run a shell
+// command when expanded: a $(...) command substitution or a backtick
+// quoted command. $VAR / ${VAR} forms and bare names never execute.
+func ghTokenEnvExecutes(value string) bool {
+	return strings.Contains(value, "$(") || strings.Contains(value, "`")
 }
 
 func PushPopPhosphorEnv() func() {

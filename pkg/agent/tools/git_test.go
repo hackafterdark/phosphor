@@ -85,8 +85,16 @@ func TestValidateGitInvocation_DisallowedFlags(t *testing.T) {
 		{"push", []string{"--force-with-lease"}},
 		{"push", []string{"--exec"}},
 		{"commit", []string{"--amend"}},
-		{"branch", []string{"-d", "topic"}},
-		{"tag", []string{"-d", "v1"}},
+		{"branch", []string{"-D", "topic"}},
+		{"branch", []string{"-M", "a", "b"}},
+		{"branch", []string{"-C", "a", "b"}},
+		{"branch", []string{"-d", "a", "b"}},
+		{"branch", []string{"-c", "a", "b", "c"}},
+		{"branch", []string{"-m", "a", "b", "c"}},
+		{"branch", []string{"topic", "-D"}},
+		{"tag", []string{"-D", "v1"}},
+		{"tag", []string{"-s", "v1"}},
+		{"tag", []string{"-d", "v1", "v2"}},
 		{"diff", []string{"--ext-diff"}},
 		{"merge", []string{"--exec"}},
 	} {
@@ -159,6 +167,10 @@ func TestValidateGitInvocation_ReadOnlyTiers(t *testing.T) {
 		{"diff", []string{"HEAD~1", "--", "file.txt"}},
 		{"show", []string{"HEAD"}},
 		{"branch", []string{"-a"}},
+		{"branch", []string{"--list", "main"}},
+		{"branch", []string{"-l", "topic"}},
+		{"branch", []string{"--merged", "HEAD~1"}},
+		{"branch", []string{"--no-merged", "HEAD~1"}},
 		{"remote", []string{"-v"}},
 		{"tag", nil},
 		{"tag", []string{"-l"}},
@@ -188,7 +200,11 @@ func TestValidateGitInvocation_LocalTiers(t *testing.T) {
 		{"add", []string{"file.txt"}, gitTierLocal},
 		{"commit", []string{"-m", "msg"}, gitTierLocal},
 		{"branch", []string{"new-topic"}, gitTierLocal},
+		{"branch", []string{"-c", "copy", "existing"}, gitTierLocal},
+		{"branch", []string{"-d", "old-topic"}, gitTierLocal},
 		{"tag", []string{"v1.2.3"}, gitTierLocal},
+		{"tag", []string{"-d", "v1.2.3"}, gitTierLocal},
+		{"switch", []string{"-c", "new-topic"}, gitTierLocal},
 		{"checkout", []string{"-b", "new-topic"}, gitTierLocal},
 		{"stash", nil, gitTierLocal},
 		{"stash", []string{"pop"}, gitTierLocal},
@@ -210,6 +226,8 @@ func TestValidateGitInvocation_GatedTiers(t *testing.T) {
 	}{
 		{"checkout", []string{"topic"}},
 		{"checkout", []string{"--", "file.txt"}},
+		{"switch", []string{"topic"}},
+		{"branch", []string{"-m", "old", "new"}},
 		{"pull", []string{"origin"}},
 		{"merge", []string{"topic"}},
 		{"rebase", []string{"origin/main"}},
@@ -1613,7 +1631,7 @@ func TestGitToolPushApprovalTier(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repo, upstream := gitPushFixtureRepo(t)
 			perms := &gitPermRecorder{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
-			tool := NewGitTool(perms, repo, config.ToolGit{PushPolicy: tc.pushPolicy}, nil, NewOriginPinStore())
+			tool := NewGitTool(perms, repo, config.ToolGit{PushPolicy: tc.pushPolicy}, nil, NewOriginPinStore(), false)
 			ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
 
 			input, err := json.Marshal(GitParams{
@@ -1706,7 +1724,7 @@ func TestGitToolPinPersistsAcrossRebuild(t *testing.T) {
 	// Shared pin store survives tool rebuilds (as the coordinator holds it).
 	pins := NewOriginPinStore()
 	perms := &gitPermRecorder{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
-	tool1 := NewGitTool(perms, repo, config.ToolGit{PushPolicy: config.GitPushPolicyFeatureBranches}, nil, pins)
+	tool1 := NewGitTool(perms, repo, config.ToolGit{PushPolicy: config.GitPushPolicyFeatureBranches}, nil, pins, false)
 	sctx := context.WithValue(ctx, SessionIDContextKey, "test-session")
 	// Force seeding of the pin into the store on first use.
 	seed, _ := seedPinnedOrigin(ctx, repo)
@@ -1722,7 +1740,7 @@ func TestGitToolPinPersistsAcrossRebuild(t *testing.T) {
 	// A rebuilt instance with the shared store must NOT silently trust the
 	// changed origin: the pin approval (BypassShortcuts) must fire.
 	perms2 := &gitPermRecorder{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
-	tool2 := NewGitTool(perms2, repo, config.ToolGit{PushPolicy: config.GitPushPolicyFeatureBranches}, nil, pins)
+	tool2 := NewGitTool(perms2, repo, config.ToolGit{PushPolicy: config.GitPushPolicyFeatureBranches}, nil, pins, false)
 	// Commit so there is something to push, and set up the branch base.
 	_, code, err = gitExec(ctx, repo, 10*time.Second, "config", "user.email", "t@t")
 	require.NoError(t, err)
@@ -1768,7 +1786,7 @@ func TestGitToolRepeatedSubcommandNormalized(t *testing.T) {
 	require.Equal(t, 0, code)
 
 	perms := &gitPermRecorder{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
-	tool := NewGitTool(perms, repo, config.ToolGit{}, nil, NewOriginPinStore())
+	tool := NewGitTool(perms, repo, config.ToolGit{}, nil, NewOriginPinStore(), false)
 
 	// A model echoing the subcommand into args must be normalized, not
 	// rejected with the unsupported-operation steer.
@@ -1779,4 +1797,36 @@ func TestGitToolRepeatedSubcommandNormalized(t *testing.T) {
 	require.NotContains(t, resp.Content, "unsupported")
 	require.NotContains(t, resp.Content, "positional arguments")
 	require.Contains(t, resp.Content, "On branch")
+}
+
+func TestGitToolReadOnlyClamp(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+	repo := t.TempDir()
+	_, code, err := gitExec(ctx, repo, 10*time.Second, "init", ".")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+
+	perms := &gitPermRecorder{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
+	tool := NewGitTool(perms, repo, config.ToolGit{}, nil, NewOriginPinStore(), true)
+
+	run := func(sub string, args []string) string {
+		input, err := json.Marshal(GitParams{Subcommand: sub, Args: args})
+		require.NoError(t, err)
+		resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "c", Name: GitToolName, Input: string(input)})
+		require.NoError(t, err)
+		return resp.Content
+	}
+
+	// Read-only invocations, including argument-sensitive listings, run.
+	require.NotContains(t, run("status", nil), "read-only")
+	require.NotContains(t, run("branch", []string{"--list"}), "read-only")
+	// Local-tier operations are rejected before any execution.
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "f.txt"), []byte("x"), 0o644))
+	require.Contains(t, run("add", []string{"f.txt"}), "read-only")
+	require.Contains(t, run("commit", []string{"-m", "x"}), "read-only")
+	// Branch creation upgrades to local tier and is rejected; listing is not.
+	require.Contains(t, run("branch", []string{"feat/x"}), "read-only")
 }

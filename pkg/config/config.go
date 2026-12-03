@@ -725,14 +725,14 @@ type AgentConfig struct {
 	// the guard (tool failures never halt the run). Interactive sessions
 	// can keep the tight default because a human can steer; headless runs
 	// use MaxConsecutiveToolFailuresHeadless instead.
-	MaxConsecutiveToolFailures int `json:"max_consecutive_tool_failures,omitempty" jsonschema:"description=Consecutive same-tool failures the loop guard tolerates before halting (0 = default 2, negative = unlimited),default=0"`
+	MaxConsecutiveToolFailures int `json:"max_consecutive_tool_failures,omitempty" jsonschema:"description=Consecutive same-tool failures the loop guard tolerates before halting (0 = default 2\\, negative = unlimited),default=0"`
 
 	// MaxConsecutiveToolFailuresHeadless is the same budget for headless
 	// and unattended runs (`phosphor run`, scheduled jobs): iterative
 	// debugging (build, test, edit, retry) legitimately fails several
 	// times in a row with no human to steer. A value of 0 means use the
 	// built-in default (8); a negative value disables the guard.
-	MaxConsecutiveToolFailuresHeadless int `json:"max_consecutive_tool_failures_headless,omitempty" jsonschema:"description=Consecutive same-tool failures tolerated in headless/unattended runs (0 = default 8, negative = unlimited),default=0"`
+	MaxConsecutiveToolFailuresHeadless int `json:"max_consecutive_tool_failures_headless,omitempty" jsonschema:"description=Consecutive same-tool failures tolerated in headless/unattended runs (0 = default 8\\, negative = unlimited),default=0"`
 
 	// StructuralSearchLanguages restricts which languages appear in the
 	// structural_search tool description in the system prompt. When empty,
@@ -1139,7 +1139,7 @@ type ToolGit struct {
 	// pushes to non-default branches; default-branch pushes and
 	// workflow-touching pushes stay gated. Workspace files may not widen
 	// this past the operator's configured value.
-	PushPolicy string `json:"push_policy,omitempty" jsonschema:"description=Approval posture for git push: 'prompt' (default, always interactive) or 'feature_branches' (unattended pushes to non-default branches allowed). enum=prompt,enum=feature_branches."`
+	PushPolicy string `json:"push_policy,omitempty" jsonschema:"description=Approval posture for git push: 'prompt' (default\\, always interactive) or 'feature_branches' (unattended pushes to non-default branches allowed).,enum=prompt,enum=feature_branches"`
 }
 
 // GitPushPolicy returns the effective push policy, defaulting to
@@ -1157,14 +1157,22 @@ func (t ToolGit) GitPushPolicy() string {
 // posture.
 type ToolGh struct {
 	// TokenEnv names an environment variable holding a repo-scoped
-	// fine-grained personal access token. When set and the variable is
-	// populated, its value is injected as GH_TOKEN into the host-side gh
-	// subprocess and GITHUB_TOKEN is stripped from that subprocess, so
-	// the override unambiguously selects the credential. The token value
-	// itself lives in the environment, never in the config file, and is
-	// never logged or returned to the model. When unset or empty, gh
-	// falls back to host authentication (gh auth login).
-	TokenEnv string `json:"token_env,omitempty" jsonschema:"description=Name of an environment variable holding a repo-scoped fine-grained PAT injected as GH_TOKEN into host-side gh calls."`
+	// fine-grained personal access token. The value itself may use the
+	// same variable forms as provider api_key values — NAME, $NAME,
+	// ${NAME} — and is resolved at config load; the resolution
+	// produces the variable *name*, whose value is then read fresh on
+	// every gh invocation. Command substitution $(cmd) is rejected:
+	// workspace-supplied config must never execute a shell command
+	// before the workspace is trusted. When set and the variable is
+	// populated, its value is injected as GH_TOKEN into the host-side
+	// gh subprocess and GITHUB_TOKEN is stripped from that subprocess,
+	// so the override unambiguously selects the credential. The token
+	// value itself lives in the environment, never in the config file,
+	// and is never logged or returned to the model. When unset, empty,
+	// or unresolved, gh falls back to host authentication (gh auth
+	// login), so operators should verify the resolved variable name and
+	// that its token is nonempty before relying on the restriction.
+	TokenEnv string `json:"token_env,omitempty" jsonschema:"description=Environment variable holding a repo-scoped fine-grained PAT injected as GH_TOKEN into host-side gh calls. Accepts NAME\\, $NAME\\, or ${NAME}; command substitution is rejected and the resolved value is the variable name."`
 }
 
 // ToolWebFetch holds configuration for the web_fetch and web_search tools.
@@ -1243,12 +1251,14 @@ type ToolBash struct {
 	// roots (npm, pip, cargo registry/git, maven repository, gradle
 	// caches/wrapper) and the active GOMODCACHE to the bash tool's trusted
 	// path set, for both the kernel sandbox and the in-process pathguard.
-	// Cache directories seed every future build, so trusting them is an
-	// explicit opt-in, never a silent default. Credential files near the
-	// caches (cargo credentials, maven settings.xml, gradle.properties)
-	// stay outside the trusted set; the standard library is resolved
-	// through `go doc` and its source dirs are never trusted.
-	TrustToolchainCaches bool `json:"trust_toolchain_caches,omitempty" jsonschema:"description=Trust the language-runtime cache roots and GOMODCACHE for bash path access. Default false because caches seed future builds."`
+	// It defaults to true so everyday builds stay inside the sandbox
+	// instead of raising escalation prompts; set it to false to route
+	// cache access back through per-command escalation. Credential files
+	// near the caches (cargo credentials, maven settings.xml,
+	// gradle.properties) stay outside the trusted set; the standard
+	// library is resolved through `go doc` and its source dirs are never
+	// trusted.
+	TrustToolchainCaches *bool `json:"trust_toolchain_caches,omitempty" jsonschema:"description=Trust the language-runtime cache roots and GOMODCACHE for bash path access. Default true; set false to force cache access through per-command sandbox escalation."`
 }
 
 // ToolBashLimits are the resource caps applied to sandboxed bash
@@ -1286,11 +1296,14 @@ func (t ToolBash) BashSandboxMode() string {
 }
 
 // BashTrustToolchainCaches reports whether the configured policy trusts
-// the language-runtime cache roots for bash path access. The cache list
-// itself is owned by the sandbox layer (sandbox.LanguageCacheDirs) so the
-// kernel spec and the in-process pathguard stay on one source of truth.
+// the language-runtime cache roots for bash path access. The default is
+// true (unset trusts the caches) so baseline sandboxed builds reach their
+// toolchain caches without an escalation prompt; operators may opt out
+// explicitly. The cache list itself is owned by the sandbox layer
+// (sandbox.LanguageCacheDirs) so the kernel spec and the in-process
+// pathguard stay on one source of truth.
 func (t ToolBash) BashTrustToolchainCaches() bool {
-	return t.TrustToolchainCaches
+	return t.TrustToolchainCaches == nil || *t.TrustToolchainCaches
 }
 
 // BashSandboxLimits converts the configured resource caps into the
@@ -2135,7 +2148,7 @@ func resolveAllowedTools(allTools []string, disabledTools []string) []string {
 }
 
 func resolveReadOnlyTools(tools []string) []string {
-	readOnlyTools := []string{"glob", "grep", "ls", "sourcegraph", "view", "structural_search", "memory_search", "memory_read"}
+	readOnlyTools := []string{"glob", "grep", "ls", "sourcegraph", "view", "structural_search", "workspace_search", "git", "gh", "memory_search", "memory_read"}
 	// filter to only include tools that are in allowedtools (include mode)
 	return filterSlice(tools, readOnlyTools, true)
 }

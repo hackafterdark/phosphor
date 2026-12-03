@@ -45,6 +45,16 @@
           "description": "Consecutive failed goal continuation turns tolerated before auto-pause (0 = default 5",
           "default": 0
         },
+        "max_consecutive_tool_failures": {
+          "type": "integer",
+          "description": "Consecutive same-tool failures the loop guard tolerates before halting (0 = default 2, negative = unlimited)",
+          "default": 0
+        },
+        "max_consecutive_tool_failures_headless": {
+          "type": "integer",
+          "description": "Consecutive same-tool failures tolerated in headless/unattended runs (0 = default 8, negative = unlimited)",
+          "default": 0
+        },
         "structural_search_languages": {
           "items": {
             "type": "string"
@@ -1611,6 +1621,11 @@
           "type": "string",
           "description": "Name of built-in theme"
         },
+        "show_thinking": {
+          "type": "boolean",
+          "description": "Display the agent's thinking output in the chat",
+          "default": true
+        },
         "completions": {
           "$ref": "#/$defs/Completions",
           "description": "Completions UI options"
@@ -1644,6 +1659,10 @@
         "sidebar": {
           "$ref": "#/$defs/SidebarLayoutConfig",
           "description": "Configuration for the right sidebar layout"
+        },
+        "tool_output": {
+          "$ref": "#/$defs/ToolOutput",
+          "description": "Tool result display options"
         }
       },
       "additionalProperties": false,
@@ -1726,7 +1745,7 @@
         },
         "trust_toolchain_caches": {
           "type": "boolean",
-          "description": "Trust the language-runtime cache roots and GOMODCACHE for bash path access. Default false because caches seed future builds."
+          "description": "Trust the language-runtime cache roots and GOMODCACHE for bash path access. Default true; set false to force cache access through per-command sandbox escalation."
         }
       },
       "additionalProperties": false,
@@ -1770,6 +1789,30 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "ToolGh": {
+      "properties": {
+        "token_env": {
+          "type": "string",
+          "description": "Environment variable holding a repo-scoped fine-grained PAT injected as GH_TOKEN into host-side gh calls. Accepts NAME, $NAME, or ${NAME}; command substitution is rejected and the resolved value is the variable name."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ToolGit": {
+      "properties": {
+        "push_policy": {
+          "type": "string",
+          "enum": [
+            "prompt",
+            "feature_branches"
+          ],
+          "description": "Approval posture for git push: 'prompt' (default, always interactive) or 'feature_branches' (unattended pushes to non-default branches allowed)."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "ToolGrep": {
       "properties": {
         "timeout": {
@@ -1797,6 +1840,34 @@
           "examples": [
             100
           ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ToolOutput": {
+      "properties": {
+        "default": {
+          "type": "string",
+          "enum": [
+            "collapsed",
+            "short",
+            "full"
+          ],
+          "description": "Display mode for tools without a per-tool override",
+          "default": "short"
+        },
+        "per_tool": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object",
+          "description": "Per-tool display mode overrides keyed by tool name"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Line cap for short-mode tool output",
+          "default": 10
         }
       },
       "additionalProperties": false,
@@ -1851,6 +1922,12 @@
         },
         "bash": {
           "$ref": "#/$defs/ToolBash"
+        },
+        "gh": {
+          "$ref": "#/$defs/ToolGh"
+        },
+        "git": {
+          "$ref": "#/$defs/ToolGit"
         },
         "web_fetch": {
           "$ref": "#/$defs/ToolWebFetch"

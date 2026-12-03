@@ -340,6 +340,37 @@ func bashDescription(workspaceRoot string, cfg config.ToolBash, attribution *con
 	return out.String()
 }
 
+var redundantSearchTools = map[string]string{
+	"grep":  "grep",
+	"egrep": "grep",
+	"fgrep": "grep",
+	"rg":    "grep",
+	"find":  "glob",
+}
+
+// redundantSearchRedirect returns a steering message when the command's
+// leading program duplicates a first-class search tool. Detection is
+// deliberately leading-position only: pipelines, substitutions, and quoted
+// arguments where grep appears as plumbing are legitimate and left alone.
+func redundantSearchRedirect(command string) (string, bool) {
+	fields := strings.Fields(command)
+	if len(fields) == 0 {
+		return "", false
+	}
+	program := fields[0]
+	if i := strings.LastIndexByte(program, '/'); i >= 0 {
+		program = program[i+1:]
+	}
+	tool, ok := redundantSearchTools[program]
+	if !ok {
+		return "", false
+	}
+	return fmt.Sprintf(
+		"FYI: standalone %s is duplicated by the %s tool, which respects .gitignore, caps output, and returns structured results — prefer it next time. Grep inside a pipeline is fine.",
+		program, tool,
+	), true
+}
+
 func blockFuncs(ctx context.Context, cfg config.ToolBash) []shell.BlockFunc {
 	cmds := append(bannedNonNetworkCommands, cfg.BannedCommands...)
 	funcs := []shell.BlockFunc{
@@ -432,6 +463,23 @@ func NewBashTool(permissions permission.Service, workingDir string, bashCfg conf
 			}
 			if params.Command == "" {
 				return fantasy.NewTextErrorResponse("missing command"), nil
+			}
+
+			// Advisory steering for redundant search commands: grep/rg/find
+			// as the leading program are duplicated by first-class tools.
+			// The command still executes and returns its real output —
+			// blocking it produced a red error banner and no steer in the
+			// answer itself. The guidance rides along as a normal result
+			// note. Grep *inside* a pipeline (e.g. "cat x | grep y") is
+			// legitimate toolchain plumbing and is not flagged.
+			redirect, isRedundantSearch := "", false
+			if r, ok := redundantSearchRedirect(params.Command); ok {
+				redirect, isRedundantSearch = r, true
+			}
+			if isRedundantSearch {
+				slog.Warn("Flagged redundant search command for built-in tool",
+					"command", params.Command,
+				)
 			}
 
 			// Determine working directory
@@ -611,6 +659,9 @@ func NewBashTool(permissions permission.Service, workingDir string, bashCfg conf
 
 					stdout = formatOutput(stdout, stderr, execErr, params.Command, policy, workingDir, sessionID)
 					stdout = appendSandboxGuidance(stdout, shell.ExitCode(execErr), sandboxActive, escalated)
+					if isRedundantSearch {
+						stdout += "\n\n" + redirect
+					}
 					if bgShell.Shell.SandboxDegraded() {
 						stdout = shell.SandboxDegradedWarning + "\n\n" + stdout
 					}
@@ -702,6 +753,9 @@ func NewBashTool(permissions permission.Service, workingDir string, bashCfg conf
 
 				stdout = formatOutput(stdout, stderr, execErr, params.Command, policy, workingDir, sessionID)
 				stdout = appendSandboxGuidance(stdout, exitCode, sandboxActive, escalated)
+				if isRedundantSearch {
+					stdout += "\n\n" + redirect
+				}
 				if bgShell.Shell.SandboxDegraded() {
 					stdout = shell.SandboxDegradedWarning + "\n\n" + stdout
 				}

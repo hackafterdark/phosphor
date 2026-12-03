@@ -41,7 +41,17 @@ const numClients = 8
 // about is observable strictly within ensureServer.
 const clientTimeout = 15 * time.Second
 
-func TestClientServerSpawnRace(t *testing.T) {
+const (
+	// raceRunDirPrefix is the base directory for the race run dirs.
+	// raceDaemonSignature is the process signature used to sweep
+	// stale daemons: race run dirs are created under
+	// raceRunDirPrefix with this prefix, so any daemon command line
+	// containing it belongs to a prior run of this suite.
+	raceRunDirPrefix    = "/tmp"
+	raceDaemonSignature = raceRunDirPrefix + "/phosphor-race-"
+)
+
+func TestClientServerRace(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping client/server spawn race test in -short mode")
 	}
@@ -60,7 +70,7 @@ func TestClientServerSpawnRace(t *testing.T) {
 	// Use /tmp directly so the unix socket path stays under the
 	// 104-char sockaddr_un limit on darwin. t.TempDir() can return a
 	// path inside /var/folders/... that is too long.
-	runDir, err := os.MkdirTemp("/tmp", "phosphor-race-")
+	runDir, err := os.MkdirTemp(raceRunDirPrefix, "phosphor-race-")
 	if err != nil {
 		t.Fatalf("mkdtemp: %v", err)
 	}
@@ -68,6 +78,16 @@ func TestClientServerSpawnRace(t *testing.T) {
 
 	socketPath := filepath.Join(runDir, "phosphor.sock")
 	host := "unix://" + socketPath
+
+	// The daemon is detached by design and our own cleanup cannot run
+	// when the test binary itself is killed (race-detector abort,
+	// `go test -timeout`), so a crashed prior run can leave an orphan
+	// daemon holding host threads indefinitely. Sweep leftovers from
+	// earlier runs before starting: the signature matches only this
+	// suite's daemon command lines (the daemon-only filter excludes
+	// live clients of an overlapping run), and our own daemon is
+	// spawned after the sweep.
+	forceKillServer(raceDaemonSignature, true)
 
 	// Fresh, isolated XDG/HOME so we don't touch the user's real
 	// state or any other test's cache. These all live under runDir
@@ -364,5 +384,15 @@ func shutdownServer(t *testing.T, socketPath string) {
 	// never landed). The daemon is detached by design, so nothing
 	// else will reap it; force-kill any process still bound to this
 	// test's unique socket path so it cannot linger as an orphan.
-	forceKillServer(socketPath)
+	forceKillServer(socketPath, false)
+
+	// SIGKILL cannot run cleanup handlers, so a killed daemon leaves
+	// its pathname socket behind: socket-file existence is not evidence
+	// of a live daemon. Ask the socket instead — a daemon that answers
+	// is alive and leaked.
+	if conn, err := net.DialTimeout("unix", socketPath, 2*time.Second); err == nil {
+		_ = conn.Close()
+		t.Errorf("server daemon survived forced shutdown (socket %s still accepting connections); it will linger as an orphan holding host threads", socketPath)
+	}
+	// Stale socket files are removed by the deferred runDir cleanup.
 }

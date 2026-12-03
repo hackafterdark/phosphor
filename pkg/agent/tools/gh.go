@@ -41,7 +41,7 @@ type GhParams struct {
 }
 
 //go:embed gh.md
-var ghDescription []byte
+var ghDescriptionRaw []byte
 
 type ghSpec struct {
 	boolFlags  []string
@@ -61,12 +61,12 @@ type ghSpec struct {
 var ghSpecs = map[string]ghSpec{
 	"pr view": {
 		boolFlags:  []string{"--comments"},
-		valueFlags: []string{"--json"},
+		valueFlags: []string{"--json", "--jq"},
 		positional: true,
 		tier:       gitTierReadOnly,
 	},
 	"pr list": {
-		valueFlags: []string{"--state", "--limit", "--json"},
+		valueFlags: []string{"--state", "--limit", "--json", "--jq"},
 		tier:       gitTierReadOnly,
 	},
 	"pr create": {
@@ -85,12 +85,12 @@ var ghSpecs = map[string]ghSpec{
 	},
 	"issue view": {
 		boolFlags:  []string{"--comments"},
-		valueFlags: []string{"--json"},
+		valueFlags: []string{"--json", "--jq"},
 		positional: true,
 		tier:       gitTierReadOnly,
 	},
 	"issue list": {
-		valueFlags: []string{"--state", "--limit", "--json"},
+		valueFlags: []string{"--state", "--limit", "--json", "--jq"},
 		tier:       gitTierReadOnly,
 	},
 	"issue comment": {
@@ -99,31 +99,31 @@ var ghSpecs = map[string]ghSpec{
 		tier:       gitTierLocal,
 	},
 	"release view": {
-		valueFlags: []string{"--json"},
+		valueFlags: []string{"--json", "--jq"},
 		tier:       gitTierReadOnly,
 	},
 	"pr checks": {
-		valueFlags: []string{"--json"},
+		valueFlags: []string{"--json", "--jq"},
 		positional: true,
 		tier:       gitTierReadOnly,
 	},
 	"run list": {
-		valueFlags: []string{"--workflow", "--branch", "--status", "--event", "--limit", "--json"},
+		valueFlags: []string{"--workflow", "--branch", "--status", "--event", "--limit", "--json", "--jq"},
 		tier:       gitTierReadOnly,
 	},
 	"run view": {
 		boolFlags:  []string{"--log", "--log-failed"},
-		valueFlags: []string{"--job", "--attempt", "--json"},
+		valueFlags: []string{"--job", "--attempt", "--json", "--jq"},
 		positional: true,
 		tier:       gitTierReadOnly,
 	},
 	"workflow list": {
-		valueFlags: []string{"--limit", "--json"},
+		valueFlags: []string{"--limit", "--json", "--jq"},
 		tier:       gitTierReadOnly,
 	},
 	"workflow view": {
 		boolFlags:  []string{"--yaml"},
-		valueFlags: []string{"--json"},
+		valueFlags: []string{"--json", "--jq"},
 		positional: true,
 		tier:       gitTierReadOnly,
 	},
@@ -173,8 +173,11 @@ func ghNeutralizedEnv(ghCfg config.ToolGh) []string {
 	if ghCfg.TokenEnv != "" {
 		override = os.Getenv(ghCfg.TokenEnv)
 		if override == "" {
+			// The resolved value may itself be sensitive (token_env
+			// supports $VAR templates), so log the config key, never
+			// the value or the resolved variable name.
 			slog.Warn("gh token env override configured but empty; falling back to host authentication",
-				"env", ghCfg.TokenEnv)
+				"config_key", "tools.gh.token_env")
 		}
 	}
 	if override != "" {
@@ -401,6 +404,11 @@ func validateGhInvocation(sub string, args []string) (argv []string, tier gitTie
 				if i+1 >= len(args) {
 					return nil, 0, fmt.Errorf("flag %q requires a value", a)
 				}
+				if a == "--jq" {
+					if err := validateGhJqExpr(args[i+1]); err != nil {
+						return nil, 0, err
+					}
+				}
 				argv = append(argv, a, args[i+1])
 				i++
 			default:
@@ -457,6 +465,28 @@ func validateGhInvocation(sub string, args []string) (argv []string, tier gitTie
 	return argv, spec.tier, nil
 }
 
+// validateGhJqExpr bounds a --jq expression to what gh itself evaluates:
+// a pure data filter. It rejects any attempt to reach host files or the
+// shell (file loading, literal file contents, and shell metacharacters),
+// so the mediated tool never becomes a path to host data or execution.
+func validateGhJqExpr(expr string) error {
+	for _, unsafe := range []string{"$", ";", "`"} {
+		if strings.Contains(expr, unsafe) {
+			return fmt.Errorf("--jq expression must be a pure gh filter (no %q: file loading and shell metacharacters are rejected)", unsafe)
+		}
+	}
+	// The gh process holds the GitHub credential in its environment;
+	// the jq `env` builtin would surface it to the model. Rejecting
+	// env as a word also rejects `.env` field references, an accepted
+	// cost for keeping the credential unreachable.
+	if ghJqEnvRe.MatchString(expr) {
+		return fmt.Errorf("--jq expression must not reference env: the gh process holds the GitHub credential in its environment")
+	}
+	return nil
+}
+
+var ghJqEnvRe = regexp.MustCompile(`\benv\b`)
+
 // ghChecksTable reports whether out is a `gh pr checks` results table.
 // gh exits 1 when any check on the PR fails or is pending; that is a
 // diagnostic result, not a tool failure. Rendering it as an error
@@ -511,7 +541,15 @@ func ghWorkspaceRepo(ctx context.Context, dir, pinned string, approve func(url s
 	return repo, newPin, nil
 }
 
-func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.ToolGh, policy *Policy, pins *OriginPinStore) fantasy.AgentTool {
+func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.ToolGh, policy *Policy, pins *OriginPinStore, readOnly bool) fantasy.AgentTool {
+	// Sub-agent instances are clamped to the read-only tier, mirroring
+	// NewGitTool: views and CI inspection are useful for delegated
+	// research, while comments, PR creation, and dismissals are writes
+	// that must stay with the primary agent.
+	ghDescription := string(ghDescriptionRaw)
+	if readOnly {
+		ghDescription += "\n\nWhen running as a sub-agent, only read-only subcommands are available (pr view, pr list, pr checks, issue view, issue list, release view, run list, run view, workflow list, workflow view, code-scanning list); writes (pr create, pr comment, pr checkout, issue comment, code-scanning dismiss) are rejected."
+	}
 	absWorkingDir, err := filepath.Abs(workingDir)
 	if err != nil {
 		absWorkingDir = workingDir
@@ -544,6 +582,12 @@ func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.T
 			argvTail, tier, err := validateGhInvocation(params.Subcommand, dropRepeatedSubcommand(params.Subcommand, params.Args))
 			if err != nil {
 				return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
+			}
+			if readOnly && tier > gitTierReadOnly {
+				return fantasy.NewTextErrorResponse(gitSteerError(fmt.Errorf(
+					"sub-agent gh access is read-only: %q performs a write or checkout. Read-only subcommands available to sub-agents: pr view, pr list, pr checks, issue view, issue list, release view, run list, run view, workflow list, workflow view, code-scanning list",
+					params.Subcommand,
+				)).Error()), nil
 			}
 
 			// Symmetric secret gate: block writes whose title or body

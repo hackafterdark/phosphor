@@ -96,9 +96,14 @@ the escalated fallback for 'git clone' and 'gh api'.
 
 | Tier | Behavior | Examples |
 |------|----------|----------|
-| Read-only | No prompt | `git status`, `git log`, `gh pr view`, `gh issue view`, `gh run list`, `gh run view --log-failed`, `gh workflow view`, `gh pr checks` |
-| Local | Normal permission policy; auto-approved in YOLO | `git add`, `git commit`, `git branch`, `gh pr create`, `gh pr comment` |
-| Gated | Explicit approval always (YOLO, allowlists, and hook pre-approvals cannot grant); denied in headless runs | `git push` to the default branch, pushes touching `.github/workflows/`, `git pull`, `git merge`, `git rebase`, `git reset --hard`, `git clean`, `gh pr checkout` |
+| Read-only | No prompt | `git status`, `git log`, `git branch --list`, `gh pr view`, `gh issue view`, `gh run list`, `gh run view --log-failed`, `gh workflow view`, `gh pr checks` |
+| Local | Normal permission policy; auto-approved in YOLO | `git add`, `git commit`, `git branch <name>`, `git branch -c <old> <new>`, `git branch -d <name>`, `git tag -d <name>`, `git switch -c <name>`, `gh pr create`, `gh pr comment` |
+| Gated | Explicit approval always (YOLO, allowlists, and hook pre-approvals cannot grant); denied in headless runs | `git push` to the default branch, pushes touching `.github/workflows/`, `git pull`, `git merge`, `git rebase`, `git reset --hard`, `git clean`, `git switch <branch>`, `git branch -m <old> <new>`, `gh pr checkout` |
+
+Branch and tag sub-actions are validated explicitly: the force variants
+(`-D`, `-M`, `-C`) and signed/force tag flags are rejected outright — an
+operation that can discard unmerged commits or forge signed tags must go
+through escalated review, never through the mediated tool.
 
 ## Push policy
 
@@ -187,6 +192,15 @@ subprocess and `GITHUB_TOKEN` is stripped from that subprocess, so the
 override unambiguously selects the credential. The token value lives in
 the environment, never in the config file, and is never logged or
 returned to the model.
+
+Setting `token_env` is not by itself a guarantee: if the named variable
+is empty (or the template resolves to a name that does not exist), `gh`
+falls back to host authentication with a warning. Verify the resolved
+variable name and confirm its token is nonempty before relying on the
+restriction, especially for unattended jobs. `$(cmd)` values are
+rejected — `token_env` is resolved while the workspace is still
+untrusted, so workspace config can never run a shell command at load
+time.
 
 The bash tool's environment is allowlisted, so the token variable is
 automatically invisible to sandboxed and escalated shell commands —

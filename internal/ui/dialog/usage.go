@@ -26,8 +26,25 @@ import (
 // UsageID is the identifier for the usage stats dialog.
 const UsageID = "usage"
 
+// usagePanel identifies which panel the usage dialog shows.
+type usagePanel int
+
+const (
+	usagePanelTokens usagePanel = iota
+	usagePanelTools
+)
+
 // LoadUsageDataMsg is an internal message that triggers data loading.
 type LoadUsageDataMsg struct{}
+
+// toolUsageResultMsg carries tool/command usage counts for one time
+// range. It is produced asynchronously by a tea.Cmd so the heavy
+// message-table scans never run inside message handling.
+type toolUsageResultMsg struct {
+	tools        []db.GetToolUsageRangeRow
+	programs     [][2]string
+	selectedTime TimeRange
+}
 
 // TimeRange represents a selectable time range for usage stats.
 type TimeRange int
@@ -96,6 +113,9 @@ type Usage struct {
 	dialogWidth       int
 	dialogHeight      int
 	dateRange         string
+	panel             usagePanel
+	toolUsage         []db.GetToolUsageRangeRow
+	programUsage      [][2]string
 
 	styles *styles.Styles
 }
@@ -135,13 +155,26 @@ func (u *Usage) HandleMsg(msg tea.Msg) Action {
 			return ActionClose{}
 		case key.Matches(msg, key.NewBinding(key.WithKeys("left"))),
 			key.Matches(msg, key.NewBinding(key.WithKeys("shift+tab"))):
-			u.prevTimeRange()
+			return u.prevTimeRange()
 		case key.Matches(msg, key.NewBinding(key.WithKeys("right"))),
 			key.Matches(msg, key.NewBinding(key.WithKeys("tab"))):
-			u.nextTimeRange()
+			return u.nextTimeRange()
+		case key.Matches(msg, key.NewBinding(key.WithKeys("t"))):
+			if u.panel == usagePanelTokens {
+				u.panel = usagePanelTools
+			} else {
+				u.panel = usagePanelTokens
+			}
 		}
 	case LoadUsageDataMsg:
 		u.loadUsageData()
+		return u.loadToolUsageCmd()
+	case toolUsageResultMsg:
+		// Ignore results for a range the user has since left behind.
+		if msg.selectedTime == u.selectedTimeRange {
+			u.toolUsage = msg.tools
+			u.programUsage = msg.programs
+		}
 	}
 	return nil
 }
@@ -161,6 +194,12 @@ func (u *Usage) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 		} else {
 			rc.AddPart(t.Dialog.InputPrompt.Render("Loading usage data..."))
 		}
+		DrawCenter(scr, area, rc.Render())
+		return nil
+	}
+
+	if u.panel == usagePanelTools {
+		u.drawToolsPanel(rc)
 		DrawCenter(scr, area, rc.Render())
 		return nil
 	}
@@ -238,10 +277,63 @@ func (u *Usage) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	// Help line
 	rc.AddPart(lipgloss.NewStyle().
 		Foreground(lipgloss.Color("240")).
-		Render("  ←/→/Tab: cycle time range  •  Esc: close"))
+		Render("  ←/→/Tab: cycle time range  •  t: tools  •  Esc: close"))
 
 	DrawCenter(scr, area, rc.Render())
 	return nil
+}
+
+// maxToolUsageRows is the per-list cap when the dialog has room.
+const maxToolUsageRows = 10
+
+// toolUsageRowBudget returns how many content rows each list may show
+// after reserving the title, time-range selector, headings, footer,
+// help line, and dialog frame.
+func (u *Usage) toolUsageRowBudget() int {
+	// 2 spacer lines, the time-range selector, 2 headings, the footer
+	// hint, and the help line.
+	const fixedRows = 8
+	frame := u.styles.Dialog.View.GetVerticalFrameSize()
+	budget := u.dialogHeight - frame - fixedRows
+	if budget < 0 {
+		return 0
+	}
+	return min(maxToolUsageRows, budget)
+}
+
+// drawToolsPanel renders the tool/command usage panel: which tools were
+// called and which programs ran through bash in the selected range.
+func (u *Usage) drawToolsPanel(rc *RenderContext) {
+	rc.AddPart(" ")
+	rc.AddPart(u.drawTimeRangeText())
+	rc.AddPart(" ")
+
+	budget := u.toolUsageRowBudget()
+	muted := lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
+	rc.AddPart(muted.Render("  Top tools called"))
+	if len(u.toolUsage) == 0 {
+		rc.AddPart("  (none)")
+	}
+	for _, row := range u.toolUsage[:min(budget, len(u.toolUsage))] {
+		name, _ := row.ToolName.(string)
+		rc.AddPart(fmt.Sprintf("  %-20s %d", name, row.CallCount))
+	}
+
+	rc.AddPart(" ")
+	rc.AddPart(muted.Render("  Top programs run via bash"))
+	if len(u.programUsage) == 0 {
+		rc.AddPart("  (none)")
+	}
+	for _, row := range u.programUsage[:min(budget, len(u.programUsage))] {
+		rc.AddPart(fmt.Sprintf("  %-20s %s", row[0], row[1]))
+	}
+
+	rc.AddPart(" ")
+	rc.AddPart(muted.Render(
+		"  Repeatedly-prompted tools/commands can be allow-listed in phosphor.json under permissions.allowed_tools / permissions.allow_commands"))
+	rc.AddPart(lipgloss.NewStyle().
+		Foreground(lipgloss.Color("240")).
+		Render("  t: tokens  •  Esc: close"))
 }
 
 func (u *Usage) drawTimeRangeText() string {
@@ -272,14 +364,16 @@ func (u *Usage) GetSelectedTimeRange() TimeRange {
 	return u.selectedTimeRange
 }
 
-func (u *Usage) nextTimeRange() {
+func (u *Usage) nextTimeRange() tea.Cmd {
 	u.selectedTimeRange = (u.selectedTimeRange + 1) % 5
 	u.loadUsageData()
+	return u.loadToolUsageCmd()
 }
 
-func (u *Usage) prevTimeRange() {
+func (u *Usage) prevTimeRange() tea.Cmd {
 	u.selectedTimeRange = (u.selectedTimeRange - 1 + 5) % 5
 	u.loadUsageData()
+	return u.loadToolUsageCmd()
 }
 
 func (u *Usage) loadUsageData() {
@@ -336,6 +430,105 @@ func (u *Usage) loadUsageData() {
 	u.buildChart()
 	u.chartReady = true
 	u.chartError = nil
+}
+
+// loadToolUsageCmd loads per-tool call counts and the top programs used
+// in bash commands for the selected time range as a tea.Cmd. The panel
+// stays empty until the result message lands; failures leave it empty
+// rather than blocking the token chart.
+func (u *Usage) loadToolUsageCmd() tea.Cmd {
+	u.toolUsage = nil
+	u.programUsage = nil
+	if u.com.DB() == nil {
+		return nil
+	}
+	selected := u.selectedTimeRange
+	daysStr := "-" + strconv.Itoa(selected.days()) + " days"
+	return func() tea.Msg {
+		q := db.New(u.com.DB())
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		tools, err := q.GetToolUsageRange(ctx, sql.NullString{String: daysStr, Valid: true})
+		if err != nil {
+			return toolUsageResultMsg{selectedTime: selected}
+		}
+		cmds, err := q.GetBashCommandsRange(ctx, sql.NullString{String: daysStr, Valid: true})
+		if err != nil {
+			return toolUsageResultMsg{tools: tools, selectedTime: selected}
+		}
+		counts := map[string]int64{}
+		for _, row := range cmds {
+			cmd, _ := row.Command.(string)
+			for _, program := range extractPrograms(cmd) {
+				counts[program]++
+			}
+		}
+		var programUsage [][2]string
+		for program, count := range counts {
+			programUsage = append(programUsage, [2]string{program, strconv.FormatInt(count, 10)})
+		}
+		slices.SortFunc(programUsage, func(a, b [2]string) int {
+			ac, _ := strconv.ParseInt(a[1], 10, 64)
+			bc, _ := strconv.ParseInt(b[1], 10, 64)
+			return int(bc - ac)
+		})
+		return toolUsageResultMsg{tools: tools, programs: programUsage, selectedTime: selected}
+	}
+}
+
+// extractPrograms returns the program names invoked by a shell command:
+// the base names of every segment's real command word, skipping shell
+// builtins and looking through delegating wrappers (sudo, time, ...) so
+// `sudo go test` still counts `go`. It is advisory display data, so
+// parsing is deliberately best-effort.
+func extractPrograms(command string) []string {
+	var programs []string
+	for _, segment := range splitShellSegments(command) {
+		fields := strings.Fields(segment)
+		for len(fields) > 0 {
+			word := fields[0]
+			if isWrapperProgram(word) {
+				// Look through the wrapper: drop it and any options
+				// and inspect the delegated program instead.
+				fields = fields[1:]
+				for len(fields) > 0 && strings.HasPrefix(fields[0], "-") {
+					fields = fields[1:]
+				}
+				continue
+			}
+			if skipProgram(word) {
+				break
+			}
+			if i := strings.LastIndexByte(word, '/'); i >= 0 {
+				word = word[i+1:]
+			}
+			programs = append(programs, word)
+			break
+		}
+	}
+	return programs
+}
+
+var skipPrograms = []string{"cd", "export", "source", ".", "eval", "exec", "do", "then", "else", "fi", "done"}
+
+// wrapperPrograms delegate to another program rather than running
+// themselves; the delegated program is the one worth counting.
+var wrapperPrograms = []string{"sudo", "time"}
+
+func skipProgram(word string) bool {
+	return slices.Contains(skipPrograms, word)
+}
+
+func isWrapperProgram(word string) bool {
+	return slices.Contains(wrapperPrograms, word)
+}
+
+// splitShellSegments splits a command on the common control operators.
+func splitShellSegments(command string) []string {
+	return strings.FieldsFunc(command, func(r rune) bool {
+		return r == 0x26 || r == 0x7c || r == 0x3b || r == 0x0a // & | ; \n
+	})
 }
 
 func (u *Usage) themeColor(c color.Color) v1lipgloss.Color {

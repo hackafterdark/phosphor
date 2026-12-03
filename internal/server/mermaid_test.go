@@ -110,7 +110,15 @@ func (m *mockQuerier) GetSessionByID(ctx context.Context, id string) (db.Session
 	return db.Session{}, nil
 }
 
+func (m *mockQuerier) GetBashCommandsRange(ctx context.Context, strftime interface{}) ([]db.GetBashCommandsRangeRow, error) {
+	return nil, nil
+}
+
 func (m *mockQuerier) GetToolUsage(ctx context.Context) ([]db.GetToolUsageRow, error) {
+	return nil, nil
+}
+
+func (m *mockQuerier) GetToolUsageRange(ctx context.Context, strftime interface{}) ([]db.GetToolUsageRangeRow, error) {
 	return nil, nil
 }
 

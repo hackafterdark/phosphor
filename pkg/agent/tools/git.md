@@ -7,8 +7,16 @@ remote. The agent can never target another repository, force-push, or read
 credentials directly.
 
 Allowed subcommands: status, log, diff, show, blame, ls-files, ls-tree,
-shortlog, branch, remote, tag, rev-parse, add, commit, restore, checkout,
-stash, fetch, pull, push, merge, rebase, reset, clean, and init.
+shortlog, branch, tag, remote, rev-parse, add, commit, restore, checkout,
+switch, stash, fetch, pull, push, merge, rebase, reset, clean, and init.
+
+Branch and tag operations follow strict sub-action rules: `branch` listing
+is read-only; `branch <name>` / `branch -c` / `branch -d` and `tag -d` are
+local; `branch -m` (rename) is gated because renaming the checked-out
+branch invalidates session context. Force variants (`-D`, `-M`, `-C`) and
+signed/force tag flags are rejected — destructive operations must escalate.
+`switch <branch>` is gated (a worktree change); `switch -c <branch>`
+creates locally.
 
 Greenfield workspaces: if the workspace is not yet a git repository, only
 `git init` is allowed (scoped strictly to the workspace root; `--bare`,

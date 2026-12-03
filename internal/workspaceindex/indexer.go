@@ -75,9 +75,26 @@ func (i *Indexer) IndexWorkspace(ctx context.Context, rootDir string, excludePat
 	// reconcile pass can tell visited files apart from ones that have since
 	// been deleted or moved behind an ignore rule.
 	keep := make(map[string]bool)
+	// skipped is set when the walk skips an unreadable path. A partial
+	// walk cannot show which indexed files still exist, so
+	// reconciliation must not run afterwards.
+	skipped := false
 	walkErr := filepath.WalkDir(rootDir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
-			return err
+			// A per-entry error (unreadable directory or file, a tree that
+			// appeared to vanish mid-walk) must never fail the whole build:
+			// skip it and keep indexing the rest of the workspace. Errors
+			// for the root itself still abort the walk.
+			if path == rootDir {
+				return err
+			}
+			skipped = true
+			slog.Warn("Workspace index: skipping unreadable path",
+				"path", path, "error", err)
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		if d.IsDir() {
 			if i.skipDirs[d.Name()] {
@@ -184,10 +201,12 @@ func (i *Indexer) IndexWorkspace(ctx context.Context, rootDir string, excludePat
 	}
 	// Reconcile: the walk is the source of truth for what should be indexed,
 	// so any previously-indexed path it did not visit has been deleted or
-	// newly excluded and its stale rows must go. Skipped implicitly when the
-	// walk errored (we already returned) so a partial walk cannot wipe the
-	// index.
-	if removed, err := i.store.PruneNotIndexed(ctx, keep); err != nil {
+	// newly excluded and its stale rows must go. A walk that skipped
+	// unreadable paths is partial — it cannot show which indexed files
+	// still exist — so reconciliation stays off until a clean walk runs.
+	if skipped {
+		slog.Warn("Workspace index skipped reconciliation after unreadable paths")
+	} else if removed, err := i.store.PruneNotIndexed(ctx, keep); err != nil {
 		slog.Warn("Workspace index reconciliation failed", "error", err)
 	} else if removed > 0 {
 		slog.Info("Workspace index reconciled removed files", "count", removed)

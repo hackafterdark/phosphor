@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"slices"
 
 	"charm.land/fantasy"
 
@@ -23,12 +24,31 @@ const (
 	AgentToolName = "agent"
 )
 
-func (c *coordinator) agentTool(ctx context.Context) (fantasy.AgentTool, error) {
+func (c *coordinator) agentTool(ctx context.Context, gitTooling, ghTooling bool) (fantasy.AgentTool, error) {
 	agentCfg, ok := c.cfg.Config().Agents[config.AgentTask]
 	if !ok {
 		return nil, errors.New("task agent not configured")
 	}
-	prompt, err := taskPrompt(prompt.WithWorkingDir(c.cfg.WorkingDir()))
+	prompt, err := taskPrompt(
+		prompt.WithWorkingDir(c.cfg.WorkingDir()),
+		prompt.WithStructuralSearchAvailable(
+			StructuralSearchAvailable && slices.Contains(agentCfg.AllowedTools, tools.StructuralSearchToolName),
+		),
+		prompt.WithSemanticSearchAvailable(
+			slices.Contains(agentCfg.AllowedTools, tools.SemanticSearchToolName) &&
+				c.cfg.Config().WorkspaceSearch != nil &&
+				c.cfg.Config().WorkspaceSearch.VectorEmbeddings != nil &&
+				(c.cfg.Config().WorkspaceSearch.VectorEmbeddings.Enabled || c.cfg.Config().WorkspaceSearch.VectorEmbeddings.AutoIndex),
+		),
+		prompt.WithWorkspaceSearchAvailable(
+			slices.Contains(agentCfg.AllowedTools, tools.WorkspaceSearchToolName) &&
+				c.cfg.Config().WorkspaceSearch != nil &&
+				c.cfg.Config().WorkspaceSearch.FullText != nil &&
+				(c.cfg.Config().WorkspaceSearch.FullText.Enabled || c.cfg.Config().WorkspaceSearch.FullText.AutoIndexEnabled()),
+		),
+		prompt.WithGitTooling(gitTooling),
+		prompt.WithGhTooling(ghTooling),
+	)
 	if err != nil {
 		return nil, err
 	}

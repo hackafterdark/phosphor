@@ -46,7 +46,8 @@ pathguard can never disagree:
    `caches/`, `wrapper/`, `native/`, `install/cache`,
    `pnpm/store`, `~/.cache/{pip,uv,ccache}`, `~/.nuget/packages`. The
    whole list is gated behind `tools.bash.trust_toolchain_caches`
-   (default off), because a writable cache is trusted input for every
+   (default off at acceptance; flipped to default on by the amendment
+   below), because a writable cache is trusted input for every
    future host build. Gradle's `daemon/` is the deliberate exception:
    `registry.bin` inside it is the host daemon's connection token, and a
    confined client that can read it can submit builds to a daemon
@@ -109,3 +110,21 @@ pathguard can never disagree:
 - The model is stated per-toolchain going forward: any new ecosystem added
   to `LanguageCacheDirs` must pass the same three-class check (cache leaf
   grantable; `bin/`, hook/config, and credentials denied).
+
+## Amendment (2026-12-01): default flipped to trusted
+
+`tools.bash.trust_toolchain_caches` now defaults to `true` (unset trusts
+the cache roots); the field became tri-state (`*bool`) so an operator can
+still opt out explicitly with `false`.
+
+Reason: under the default posture, sandboxed builds legitimately reach
+their toolchain caches, and a closed default turned every everyday
+`go build`/`go test` into a sandbox denial and an escalation prompt —
+dialog fatigue that trained users to reach for blanket grants. With the
+caches trusted by default, escalation prompts mean *genuinely unusual*
+access again, which is the signal the prompt was built to carry.
+
+The trust model is unchanged: the writable set is still cache leaves
+only (the three-class check in Consequences applies), credential paths
+stay denied, and the workspace may still only tighten the flag, never
+open caches the operator explicitly closed.

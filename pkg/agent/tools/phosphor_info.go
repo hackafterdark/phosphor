@@ -388,7 +388,9 @@ func writePermissions(b *strings.Builder, cfg *config.ConfigStore) {
 		if !overrides.SkipPermissionRequests {
 			return
 		}
-	} else if !overrides.SkipPermissionRequests && len(c.Permissions.AllowedTools) == 0 {
+	} else if !overrides.SkipPermissionRequests &&
+		len(c.Permissions.AllowedTools) == 0 &&
+		len(c.Permissions.AllowCommands) == 0 {
 		return
 	}
 	b.WriteString("[permissions]\n")
@@ -399,6 +401,11 @@ func writePermissions(b *strings.Builder, cfg *config.ConfigStore) {
 		sorted := slices.Clone(c.Permissions.AllowedTools)
 		slices.Sort(sorted)
 		fmt.Fprintf(b, "allowed_tools = %s\n", strings.Join(sorted, ", "))
+	}
+	if c.Permissions != nil && len(c.Permissions.AllowCommands) > 0 {
+		sorted := slices.Clone(c.Permissions.AllowCommands)
+		slices.Sort(sorted)
+		fmt.Fprintf(b, "allow_commands = %s\n", strings.Join(sorted, ", "))
 	}
 	b.WriteString("\n")
 }

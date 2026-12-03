@@ -868,6 +868,9 @@ func (s *ConfigStore) reloadFromDiskLocked(ctx context.Context) error {
 	// Reconfigure providers
 	env := env.New()
 	resolver := NewShellVariableResolver(env)
+	// Re-resolve the gh token_env reference on every reload, mirroring
+	// Load, so a rotated env var or changed template takes effect.
+	resolveGhTokenEnv(cfg, resolver)
 	providers, err := Providers(cfg)
 	if err != nil {
 		return fmt.Errorf("failed to load providers during reload: %w", err)

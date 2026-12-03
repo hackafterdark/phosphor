@@ -123,3 +123,25 @@ INSERT INTO token_usage (
 ) VALUES (
     ?, ?, ?, ?, ?, ?, ?, strftime('%s', 'now'), ?, ?
 );
+
+
+-- name: GetToolUsageRange :many
+SELECT
+    json_extract(value, '$.data.name') as tool_name,
+    COUNT(*) as call_count
+FROM messages, json_each(parts)
+WHERE json_extract(value, '$.type') = 'tool_call'
+  AND json_extract(value, '$.data.name') IS NOT NULL
+  AND messages.created_at >= strftime('%s', 'now', ?1)
+GROUP BY tool_name
+ORDER BY call_count DESC;
+
+-- name: GetBashCommandsRange :many
+SELECT
+    json_extract(value, '$.data.input.command') as command
+FROM messages, json_each(parts)
+WHERE json_extract(value, '$.type') = 'tool_call'
+  AND json_extract(value, '$.data.name') = 'bash'
+  AND json_extract(value, '$.data.input.command') IS NOT NULL
+  AND messages.created_at >= strftime('%s', 'now', ?1)
+ORDER BY messages.created_at DESC;
