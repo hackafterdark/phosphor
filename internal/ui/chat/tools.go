@@ -112,7 +112,8 @@ type ToolRenderOpts struct {
 	OutputLimit int
 }
 
-// outputMode returns the effective display mode, defaulting to short.
+// outputMode returns the effective display mode, defaulting to the
+// configured default mode.
 func (o *ToolRenderOpts) outputMode() config.ToolOutputMode {
 	if o.OutputMode == "" {
 		return config.DefaultToolOutputMode

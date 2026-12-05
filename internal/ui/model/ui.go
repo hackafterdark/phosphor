@@ -2366,6 +2366,8 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 		currentModel.Temperature = msg.Temperature
 		currentModel.TopP = msg.TopP
 		currentModel.TopK = msg.TopK
+		currentModel.MinP = msg.MinP
+		currentModel.PresencePenalty = msg.PresencePenalty
 		if msg.MaxTokens != nil {
 			currentModel.MaxTokens = *msg.MaxTokens
 		} else {
@@ -3603,12 +3605,12 @@ func (m *UI) toggleCompactMode() tea.Cmd {
 }
 
 // thinkingVisible reads the current thinking display setting. The default is
-// true, which also covers a config that was never loaded or that predates the
-// option, so thinking stays visible unless the user opted out.
+// false, which also covers a config that was never loaded or that predates
+// the option, so thinking stays hidden unless the user opted in.
 func (m *UI) thinkingVisible() bool {
 	cfg := m.com.Config()
 	if cfg == nil || cfg.Options == nil {
-		return true
+		return false
 	}
 	return cfg.Options.TUI.ThinkingVisible()
 }

@@ -8,10 +8,23 @@ import (
 	memoryui "github.com/hackafterdark/phosphor/internal/memory/ui"
 	"github.com/hackafterdark/phosphor/internal/ui/chat"
 	"github.com/hackafterdark/phosphor/internal/ui/common"
+	"github.com/hackafterdark/phosphor/pkg/config"
 	"github.com/hackafterdark/phosphor/pkg/message"
 	"github.com/hackafterdark/phosphor/pkg/session"
 	"github.com/stretchr/testify/require"
 )
+
+// newThinkingShownCommon returns a Common whose config has thinking
+// explicitly visible, representing the state after the user toggles the
+// thinking display on (the default is hidden).
+func newThinkingShownCommon() *common.Common {
+	shown := true
+	com := common.DefaultCommon(nil)
+	com.Workspace = &toolOutputTestWorkspace{cfg: &config.Config{
+		Options: &config.Options{TUI: &config.TUIOptions{ShowThinking: &shown}},
+	}}
+	return com
+}
 
 // TestRestoreOmittedAssistantItemsMultiple loads two assistant messages that
 // each mix reasoning with a tool call through the real load-time extraction
@@ -44,7 +57,7 @@ func TestRestoreOmittedAssistantItemsMultiple(t *testing.T) {
 		},
 	}
 
-	com := common.DefaultCommon(nil)
+	com := newThinkingShownCommon()
 	ui := &UI{
 		com:                com,
 		chat:               NewChat(com),
@@ -117,7 +130,7 @@ func TestRestoreOmittedAssistantItemsAttachesMemoryPill(t *testing.T) {
 		},
 	}
 
-	com := common.DefaultCommon(nil)
+	com := newThinkingShownCommon()
 	ui := &UI{
 		com:                com,
 		chat:               NewChat(com),

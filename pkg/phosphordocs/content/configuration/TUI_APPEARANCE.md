@@ -10,9 +10,9 @@ The `options.tui` section controls the terminal UI's look and feel.
       "compact_mode": false,
       "diff_mode": "unified",
       "transparent": false,
-      "show_thinking": true,
+      "show_thinking": false,
       "tool_output": {
-        "default": "short",
+        "default": "collapsed",
         "per_tool": {
           "bash": "collapsed"
         },
@@ -36,7 +36,7 @@ The `options.tui` section controls the terminal UI's look and feel.
 | `compact_mode` | bool | `false` | `true` forces the compact layout (sidebar collapsed) even in large terminals; the layout also kicks in automatically below 120 columns or 30 rows |
 | `diff_mode` | string | `"unified"` | Diff display style: `"unified"` (single column) or `"split"` (side-by-side) |
 | `transparent` | bool | `false` | `true` renders the background transparent |
-| `show_thinking` | bool | `true` | `false` hides the agent's thinking output, leaving tool calls and the final response |
+| `show_thinking` | bool | `false` | `true` shows the agent's thinking output; by default it is hidden, leaving tool calls and the final response |
 | `tool_output` | object | see below | Controls how much of each tool's result body is displayed in the chat |
 | `history_limit` | int | `100` | Maximum chat history messages kept in memory |
 | `history_batch_size` | int | `50` | Messages loaded per batch when scrolling back |
@@ -46,7 +46,7 @@ The `options.tui` section controls the terminal UI's look and feel.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `default` | string | `"short"` | Display mode for tools without a per-tool override: `"collapsed"` (header only), `"short"` (capped lines), `"full"` (entire result) |
+| `default` | string | `"collapsed"` | Display mode for tools without a per-tool override: `"collapsed"` (header only), `"short"` (capped lines), `"full"` (entire result) |
 | `per_tool` | object | `{}` | Per-tool mode overrides keyed by tool name, e.g. `{"bash": "collapsed"}` |
 | `limit` | int | `10` | Number of result lines shown in `"short"` mode (and for always-visible diffs) |
 

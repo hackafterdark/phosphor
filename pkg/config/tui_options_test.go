@@ -37,12 +37,12 @@ func TestTUIOptions_HistoryLimits(t *testing.T) {
 func TestTUIOptions_ThinkingVisible(t *testing.T) {
 	t.Run("nil options", func(t *testing.T) {
 		var opts *TUIOptions
-		require.True(t, opts.ThinkingVisible())
+		require.False(t, opts.ThinkingVisible())
 	})
 
-	t.Run("key absent defaults to visible", func(t *testing.T) {
+	t.Run("key absent defaults to hidden", func(t *testing.T) {
 		opts := &TUIOptions{}
-		require.True(t, opts.ThinkingVisible())
+		require.False(t, opts.ThinkingVisible())
 	})
 
 	t.Run("explicitly hidden", func(t *testing.T) {
