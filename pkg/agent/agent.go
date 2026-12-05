@@ -902,16 +902,32 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 
 		defer cancel()
 		defer a.activeRequests.Del(call.SessionID)
-	} else if !isInternalContinuation(ctx) && a.IsSessionBusy(call.SessionID) {
+	} else if !isInternalContinuation(ctx) {
 		// Queue the message if busy. Strip OnComplete: the caller that
-		// supplied the hook (typically coordinator.Run) has its own
+		// supplied it (typically coordinator.Run) has its own
 		// retry/coalesce scope that ends when it returns, so by the time
 		// the queue drains nobody is left to consume the buffered
 		// terminal event. The recursive Run will fall back to the
 		// default broker publish, which is what existing subscribers
 		// expect for queued turns.
-		a.enqueueCall(call)
-		return nil, nil
+		//
+		// The busy check and the enqueue run under the per-session
+		// dispatch mutex, matching the accepted-dispatch branch above:
+		// enqueueCall is a read-modify-write on the queue, so two
+		// unsynchronized enqueues can overwrite each other and silently
+		// lose a prompt, and a Cancel arriving between the check and the
+		// enqueue would otherwise leave the prompt queued after the
+		// cancel.
+		mu := a.sessionMu(call.SessionID)
+		mu.Lock()
+		busy := a.IsSessionBusy(call.SessionID)
+		if busy {
+			a.enqueueCall(call)
+		}
+		mu.Unlock()
+		if busy {
+			return nil, nil
+		}
 	}
 
 	// Copy mutable fields under lock to avoid races with SetTools/SetModels.
