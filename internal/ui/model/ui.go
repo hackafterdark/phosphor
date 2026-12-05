@@ -326,7 +326,9 @@ type UI struct {
 	// userMessageAwaited is true when sendMessage has been called but the
 	// corresponding CreatedEvent for the user message has not yet been
 	// processed by appendSessionMessage. Used to delay clearing the textarea
-	// until the user message is confirmed displayed in the chat.
+	// until the user message is confirmed displayed in the chat. The Enter
+	// gate only honors it while the agent is busy, so a lost echo cannot
+	// wedge the input once the agent is idle.
 	userMessageAwaited bool
 
 	// isCompact tracks whether we're currently in compact layout mode (either
@@ -2875,7 +2877,15 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 				cmds = append(cmds, m.pasteImageFromClipboard)
 
 			case key.Matches(msg, m.keyMap.Editor.SendMessage):
-				if m.userMessageAwaited {
+				// Honor the send gate only while the agent is busy. The flag
+				// is cleared by the chat echo of the submitted message, but
+				// that echo can be lost (duplicate-event dedup in
+				// appendSessionMessage, session-switch drops, provider
+				// restarts). Once the agent is idle a set flag is stale, and
+				// blocking Enter here would wedge the input until restart.
+				// Rapid duplicate Enters are still blocked because the
+				// textarea is cleared on submit.
+				if m.userMessageAwaited && m.isAgentBusy() {
 					break
 				}
 
@@ -2907,8 +2917,14 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 					return nil
 				}
 
-				// Mark that we're waiting for the user message to appear in chat.
-				m.userMessageAwaited = true
+				// Mark that we're waiting for the user message to appear in
+				// chat, but only when the agent is idle. A prompt sent while the
+				// agent is busy is queued and will not echo into the chat until
+				// the current turn ends; latching the flag then would swallow
+				// every later Enter and never clear if the queued prompt is
+				// discarded. Rapid duplicate Enters are still blocked because the
+				// textarea is cleared on submit below.
+				m.userMessageAwaited = !m.isAgentBusy()
 				m.attachments.Reset()
 
 				m.randomizePlaceholders()
@@ -4925,15 +4941,21 @@ func (m *UI) cancelAgent() tea.Cmd {
 		if m.com.Workspace.AgentIsReady() {
 			m.com.Workspace.AgentCancel(m.session.ID)
 		}
+		// Cancel clears any queued prompts, so they will never echo into
+		// the chat; drop the send gate or Enter stays dead until restart.
+		m.userMessageAwaited = false
 		// Stop the spinning todo indicator.
 		m.todoIsSpinning = false
 		m.renderPills()
 		return nil
 	}
 
-	// Check if there are queued prompts - if so, clear the queue.
+	// Check if there are queued prompts - if so, clear the queue. The
+	// queued prompts will never echo into the chat, so drop the send gate
+	// as well or Enter stays dead until restart.
 	if m.com.Workspace.AgentQueuedPrompts(m.session.ID) > 0 {
 		m.com.Workspace.AgentClearQueue(m.session.ID)
+		m.userMessageAwaited = false
 		return nil
 	}
 
