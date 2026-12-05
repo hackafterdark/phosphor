@@ -350,7 +350,7 @@ func (p *Preferences) setItems() {
 	}
 
 	cfg := p.com.Config()
-	thinkingVisible := true
+	thinkingVisible := false
 	compactMode := false
 	theme := ""
 	toolOutput := &config.ToolOutput{}

@@ -419,7 +419,7 @@ func outputSessionHuman(ctx context.Context, cfg *config.ConfigStore, sess sessi
 	var providerID string
 	var themeOpt string
 	var workingDir string
-	thinkingVisible := true
+	thinkingVisible := false
 	var toolOutput func(string) (config.ToolOutputMode, int)
 	if cfg != nil {
 		providerID = cfg.Config().Models[config.SelectedModelTypeLarge].Provider

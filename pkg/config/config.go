@@ -474,8 +474,8 @@ type TUIOptions struct {
 	// ShowThinking controls whether the assistant's reasoning trace is
 	// displayed in the chat. It is display-only: the reasoning stays in the
 	// stored message and in the model context regardless of this setting.
-	// A nil value (the key absent from the config) defaults to visible.
-	ShowThinking *bool `json:"show_thinking,omitempty" jsonschema:"description=Display the agent's thinking output in the chat,default=true"`
+	// A nil value (the key absent from the config) defaults to hidden.
+	ShowThinking *bool `json:"show_thinking,omitempty" jsonschema:"description=Display the agent's thinking output in the chat,default=false"`
 
 	Completions Completions       `json:"completions,omitzero" jsonschema:"description=Completions UI options"`
 	Transparent *bool             `json:"transparent,omitempty" jsonschema:"description=Enable transparent background for the TUI interface,default=false"`
@@ -507,7 +507,7 @@ const (
 )
 
 // DefaultToolOutputMode is the mode used when nothing is configured.
-const DefaultToolOutputMode = ToolOutputShort
+const DefaultToolOutputMode = ToolOutputCollapsed
 
 // ToolOutputDisplayModes lists the valid modes in display order.
 var ToolOutputDisplayModes = []ToolOutputMode{
@@ -532,7 +532,7 @@ func ParseToolOutputMode(s string) ToolOutputMode {
 // model context regardless of this setting.
 type ToolOutput struct {
 	// Default applies to every tool without a per-tool override.
-	Default ToolOutputMode `json:"default,omitempty" jsonschema:"description=Display mode for tools without a per-tool override,enum=collapsed,enum=short,enum=full,default=short"`
+	Default ToolOutputMode `json:"default,omitempty" jsonschema:"description=Display mode for tools without a per-tool override,enum=collapsed,enum=short,enum=full,default=collapsed"`
 	// PerTool overrides the default for specific tool names (e.g. "bash").
 	// An empty override value falls back to Default.
 	PerTool map[string]ToolOutputMode `json:"per_tool,omitempty" jsonschema:"description=Per-tool display mode overrides keyed by tool name"`
@@ -542,7 +542,7 @@ type ToolOutput struct {
 }
 
 // ModeFor returns the display mode for the given tool, falling back to the
-// default (short) for unset values.
+// default (collapsed) for unset values.
 func (t *ToolOutput) ModeFor(tool string) ToolOutputMode {
 	if t == nil {
 		return DefaultToolOutputMode
@@ -575,15 +575,15 @@ func (t *TUIOptions) HistoryLimits() (limit, batchSize int) {
 }
 
 // ThinkingVisible reports whether the thinking output should be displayed in
-// the chat. The default is true, which covers both a nil *TUIOptions and a
-// missing show_thinking key, so configs written before the option existed
-// keep showing thinking. Hiding it affects rendering only; the reasoning
-// remains part of the stored message and of the model context.
+// the chat. The default is false, which covers both a nil *TUIOptions and a
+// missing show_thinking key, so thinking stays hidden unless the user opted
+// in. Hiding it affects rendering only; the reasoning remains part of the
+// stored message and of the model context.
 func (t *TUIOptions) ThinkingVisible() bool {
 	if t == nil {
-		return true
+		return false
 	}
-	return ptrValOr(t.ShowThinking, true)
+	return ptrValOr(t.ShowThinking, false)
 }
 
 // Completions defines options for the completions UI.

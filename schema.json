@@ -1624,7 +1624,7 @@
         "show_thinking": {
           "type": "boolean",
           "description": "Display the agent's thinking output in the chat",
-          "default": true
+          "default": false
         },
         "completions": {
           "$ref": "#/$defs/Completions",
@@ -1855,7 +1855,7 @@
             "full"
           ],
           "description": "Display mode for tools without a per-tool override",
-          "default": "short"
+          "default": "collapsed"
         },
         "per_tool": {
           "additionalProperties": {
