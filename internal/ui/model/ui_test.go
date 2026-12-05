@@ -154,8 +154,11 @@ type testWorkspace struct {
 	workspace.Workspace
 	cfg             *config.Config
 	agentIsReady    bool
+	agentIsBusy     bool
 	runCalled       bool
 	lastPrompt      string
+	queuedPrompts   int
+	queueCleared    bool
 	summarizeCalled bool
 	summarizeSessID string
 }
@@ -169,7 +172,29 @@ func (w *testWorkspace) AgentIsReady() bool {
 }
 
 func (w *testWorkspace) AgentIsBusy() bool {
-	return false
+	return w.agentIsBusy
+}
+
+func (w *testWorkspace) AgentQueuedPrompts(sessionID string) int {
+	return w.queuedPrompts
+}
+
+func (w *testWorkspace) AgentQueuedPromptsList(sessionID string) []string {
+	return nil
+}
+
+func (w *testWorkspace) AgentClearQueue(sessionID string) {
+	w.queueCleared = true
+	w.queuedPrompts = 0
+}
+
+func (w *testWorkspace) AgentCancel(sessionID string) {
+	w.queueCleared = true
+	w.queuedPrompts = 0
+}
+
+func (w *testWorkspace) ListUserMessages(ctx context.Context, sessionID string) ([]message.Message, error) {
+	return nil, nil
 }
 
 func (w *testWorkspace) PermissionSkipRequests() bool {
@@ -347,4 +372,151 @@ func TestUI_SendMessage_EmptyPromptDoesNotLockUserMessageAwaited(t *testing.T) {
 	ui.Update(msgEnter)
 
 	require.False(t, ui.userMessageAwaited, "Empty prompt should not set userMessageAwaited to true")
+}
+
+// runBatchMsg executes the commands inside a tea.BatchMsg, which is what
+// tea.Batch hands back for the runtime to process concurrently. Nested
+// batches are processed too. Tests that need side effects from a returned
+// command must run them explicitly.
+func runBatchMsg(t *testing.T, msg tea.Msg) {
+	t.Helper()
+	batch, ok := msg.(tea.BatchMsg)
+	if !ok {
+		return
+	}
+	for _, c := range batch {
+		if c != nil {
+			runBatchMsg(t, c())
+		}
+	}
+}
+
+func TestUI_SendMessage_BusyAgentDoesNotLatchUserMessageAwaited(t *testing.T) {
+	t.Parallel()
+
+	tw := &testWorkspace{agentIsReady: true, agentIsBusy: true}
+	st := uistyles.CharmtonePantera()
+	ui := &UI{
+		com: &common.Common{
+			Workspace: tw,
+			Styles:    &st,
+		},
+		keyMap: DefaultKeyMap(),
+	}
+	ui.textarea = textarea.New()
+	ui.dialog = dialog.NewOverlay()
+	ui.session = &session.Session{ID: "test-session-123"}
+	ui.attachments = attachments.New(nil, attachments.Keymap{})
+	ui.state = uiChat
+	ui.focus = uiFocusEditor
+
+	// A prompt sent while the agent is busy is queued and will not echo
+	// into the chat until the current turn ends, so the send gate must not
+	// latch — otherwise every later Enter is swallowed.
+	ui.textarea.SetValue("first queued prompt")
+	_, cmd := ui.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.False(t, ui.userMessageAwaited, "Send gate must not latch while the agent is busy")
+	if cmd != nil {
+		runBatchMsg(t, cmd())
+	}
+	require.True(t, tw.runCalled, "AgentRun should have been called for the queued prompt")
+
+	// A second prompt typed while the agent is still busy must still send.
+	tw.runCalled = false
+	ui.textarea.SetValue("second queued prompt")
+	_, cmd = ui.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.False(t, ui.userMessageAwaited)
+	if cmd != nil {
+		runBatchMsg(t, cmd())
+	}
+	require.True(t, tw.runCalled, "Enter should queue another prompt while the agent is busy")
+	require.Equal(t, "second queued prompt", tw.lastPrompt)
+}
+
+func TestUI_SendMessage_StaleGateDoesNotBlockWhenAgentIdle(t *testing.T) {
+	t.Parallel()
+
+	tw := &testWorkspace{agentIsReady: true}
+	st := uistyles.CharmtonePantera()
+	ui := &UI{
+		com: &common.Common{
+			Workspace: tw,
+			Styles:    &st,
+		},
+		keyMap: DefaultKeyMap(),
+	}
+	ui.textarea = textarea.New()
+	ui.dialog = dialog.NewOverlay()
+	ui.session = &session.Session{ID: "test-session-123"}
+	ui.attachments = attachments.New(nil, attachments.Keymap{})
+	ui.state = uiChat
+	ui.focus = uiFocusEditor
+
+	// Simulate a stuck gate: a previous send's chat echo was lost (e.g.
+	// deduped on session reload or dropped on session switch), so the flag
+	// is still set while the agent sits idle. Enter must not stay dead.
+	ui.userMessageAwaited = true
+	ui.textarea.SetValue("next prompt")
+	_, cmd := ui.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd != nil {
+		runBatchMsg(t, cmd())
+	}
+	require.True(t, tw.runCalled, "Enter must send while a stale gate flag is set and the agent is idle")
+	require.Equal(t, "next prompt", tw.lastPrompt)
+}
+
+func TestUI_CancelAgent_ClearingQueueResetsUserMessageAwaited(t *testing.T) {
+	t.Parallel()
+
+	tw := &testWorkspace{agentIsReady: true, agentIsBusy: true, queuedPrompts: 2}
+	st := uistyles.CharmtonePantera()
+	ui := &UI{
+		com: &common.Common{
+			Workspace: tw,
+			Styles:    &st,
+		},
+		keyMap: DefaultKeyMap(),
+	}
+	ui.textarea = textarea.New()
+	ui.dialog = dialog.NewOverlay()
+	ui.session = &session.Session{ID: "test-session-123"}
+	ui.attachments = attachments.New(nil, attachments.Keymap{})
+	ui.state = uiChat
+	ui.focus = uiFocusEditor
+	ui.userMessageAwaited = true
+
+	// Esc with a non-empty queue clears the queue; the queued prompts never
+	// echo, so the send gate must be dropped or Enter stays dead.
+	ui.cancelAgent()
+	require.False(t, ui.userMessageAwaited, "Clearing the queue must reset the send gate")
+	require.True(t, tw.queueCleared)
+	require.Equal(t, 0, tw.queuedPrompts)
+}
+
+func TestUI_CancelAgent_CancelResetsUserMessageAwaited(t *testing.T) {
+	t.Parallel()
+
+	tw := &testWorkspace{agentIsReady: true, agentIsBusy: true}
+	st := uistyles.CharmtonePantera()
+	ui := &UI{
+		com: &common.Common{
+			Workspace: tw,
+			Styles:    &st,
+		},
+		keyMap: DefaultKeyMap(),
+	}
+	ui.textarea = textarea.New()
+	ui.dialog = dialog.NewOverlay()
+	ui.session = &session.Session{ID: "test-session-123"}
+	ui.attachments = attachments.New(nil, attachments.Keymap{})
+	ui.state = uiChat
+	ui.focus = uiFocusEditor
+	ui.userMessageAwaited = true
+	ui.isCanceling = true
+
+	// A real cancel also discards queued prompts, so the send gate must be
+	// dropped as well.
+	ui.cancelAgent()
+	require.False(t, ui.userMessageAwaited, "Cancel must reset the send gate")
+	require.True(t, tw.queueCleared)
 }
