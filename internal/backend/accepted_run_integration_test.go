@@ -95,9 +95,15 @@ func TestSendMessage_AcceptedCancelRace_RealMachinery(t *testing.T) {
 	// before dispatch; the dispatched run has now entered the gate but
 	// has not yet called the real RunAccepted, so the accept handle is
 	// not yet consumed: the prompt is accepted but not active.
+	// The budgets below are deliberately generous: the dispatched run
+	// threads through coordinator.run's UpdateModels and buildTools
+	// before cancel-on-entry fires, and slow CI runners (Windows shards
+	// under whole-package parallel load run 10-20x slower than local)
+	// can spend seconds in that setup alone. The budgets still bound a
+	// real deadlock or a dropped accept handle, which never resolve.
 	select {
 	case <-coord.entered:
-	case <-time.After(2 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("dispatched run never entered RunAccepted")
 	}
 
@@ -118,7 +124,7 @@ func TestSendMessage_AcceptedCancelRace_RealMachinery(t *testing.T) {
 	}()
 	select {
 	case <-waited:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("runWG.Wait did not complete after the canceled run returned")
 	}
 
