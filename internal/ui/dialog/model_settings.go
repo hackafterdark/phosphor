@@ -2,6 +2,7 @@ package dialog
 
 import (
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 
@@ -351,14 +352,14 @@ func (m *ModelSettings) save() Action {
 			action.TopK = &v
 		case "min_p":
 			v, err := strconv.ParseFloat(raw, 64)
-			if err != nil || v < 0 || v > 1 {
+			if err != nil || math.IsNaN(v) || v < 0 || v > 1 {
 				m.err = "Min P must be a number between 0 and 1."
 				return nil
 			}
 			action.MinP = &v
 		case "presence_penalty":
 			v, err := strconv.ParseFloat(raw, 64)
-			if err != nil || v < -2 || v > 2 {
+			if err != nil || math.IsNaN(v) || v < -2 || v > 2 {
 				m.err = "Presence Penalty must be a number between -2 and 2."
 				return nil
 			}
@@ -496,7 +497,8 @@ func (m *ModelSettings) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	height := lipgloss.Height(renderedFields)
 
 	titleStyle := s.Dialog.Title
-	header := common.DialogTitle(s, "Model Settings", innerWidth,
+	header := common.DialogTitle(s, "Model Settings",
+		innerWidth-titleStyle.GetHorizontalFrameSize(),
 		s.Dialog.TitleGradFromColor, s.Dialog.TitleGradToColor)
 
 	helpWidth := innerWidth - s.Dialog.HelpView.GetHorizontalFrameSize()
@@ -511,11 +513,17 @@ func (m *ModelSettings) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 		lipgloss.Height(header) - lipgloss.Height(helpView) - 2
 	viewportHeight := min(height, modelSettingsMaxViewportHeight, max(1, availableHeight))
 
-	m.viewport.SetWidth(contentWidth)
 	m.viewport.SetHeight(viewportHeight)
 	m.viewport.SetContent(renderedFields)
 
+	// The scrollbar occupies one column beside the viewport; reserve it
+	// from the viewport width so the dialog never exceeds its width.
 	scrollbar := common.Scrollbar(s, viewportHeight, m.viewport.TotalLineCount(), viewportHeight, m.viewport.YOffset())
+	viewportWidth := contentWidth
+	if scrollbar != "" {
+		viewportWidth = max(0, contentWidth-1)
+	}
+	m.viewport.SetWidth(viewportWidth)
 	content := m.viewport.View()
 	if scrollbar != "" {
 		content = lipgloss.JoinHorizontal(lipgloss.Top, content, scrollbar)
