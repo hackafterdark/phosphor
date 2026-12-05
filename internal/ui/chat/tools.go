@@ -105,7 +105,7 @@ type ToolRenderOpts struct {
 	IsSpinning      bool
 	Status          ToolStatus
 	// OutputMode caps or expands the result body per the user's display
-	// preference. The empty value behaves as [config.ToolOutputShort].
+	// preference. The empty value resolves to [config.DefaultToolOutputMode].
 	OutputMode config.ToolOutputMode
 	// OutputLimit is the short-mode line cap. Zero falls back to the UI
 	// default (responseContextHeight).
@@ -218,7 +218,7 @@ type baseToolMessageItem struct {
 	anim            *anim.Anim
 	expandedContent bool
 	// outputMode controls how much of the result body is displayed.
-	// The zero value renders short (today's default cap).
+	// The zero value resolves to [config.DefaultToolOutputMode].
 	outputMode config.ToolOutputMode
 	// outputLimit is the short-mode line cap; zero uses the UI default.
 	outputLimit int
