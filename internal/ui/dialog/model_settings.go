@@ -185,6 +185,8 @@ func NewModelSettings(com *common.Common) (*ModelSettings, error) {
 		newModelSettingText(com, "temperature", "Temperature", "default", formatFloatPtr(selected.Temperature)),
 		newModelSettingText(com, "top_p", "Top P", "default", formatFloatPtr(selected.TopP)),
 		newModelSettingText(com, "top_k", "Top K", "default", formatIntPtr(selected.TopK)),
+		newModelSettingText(com, "min_p", "Min P", "default", formatFloatPtr(selected.MinP)),
+		newModelSettingText(com, "presence_penalty", "Presence Penalty", "default", formatFloatPtr(selected.PresencePenalty)),
 		newModelSettingText(com, "max_tokens", "Max Tokens", "default", maxTokens),
 		newModelSettingText(com, "max_thinking_tokens", "Max Thinking Tokens", "default", formatIntPtr(selected.MaxThinkingTokens)),
 	)
@@ -347,6 +349,20 @@ func (m *ModelSettings) save() Action {
 				return nil
 			}
 			action.TopK = &v
+		case "min_p":
+			v, err := strconv.ParseFloat(raw, 64)
+			if err != nil || v < 0 || v > 1 {
+				m.err = "Min P must be a number between 0 and 1."
+				return nil
+			}
+			action.MinP = &v
+		case "presence_penalty":
+			v, err := strconv.ParseFloat(raw, 64)
+			if err != nil || v < -2 || v > 2 {
+				m.err = "Presence Penalty must be a number between -2 and 2."
+				return nil
+			}
+			action.PresencePenalty = &v
 		case "max_tokens":
 			v, err := strconv.ParseInt(raw, 10, 64)
 			if err != nil || v <= 0 {
@@ -441,8 +457,13 @@ func (m *ModelSettings) Cursor() *tea.Cursor {
 func (m *ModelSettings) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	s := m.com.Styles
 	dialogContentStyle := s.Dialog.Arguments.Content
-	possibleWidth := area.Dx() - s.Dialog.View.GetHorizontalFrameSize() -
-		dialogContentStyle.GetHorizontalFrameSize()
+
+	// Fixed dialog width matching the command menu, responsive to the
+	// window, so the dialog does not resize as focus moves between rows
+	// with different content widths.
+	innerWidth := max(0, min(defaultDialogMaxWidth,
+		area.Dx()-s.Dialog.View.GetHorizontalBorderSize()))
+	contentWidth := innerWidth - dialogContentStyle.GetHorizontalFrameSize()
 
 	var fields []string
 	for i, row := range m.settings {
@@ -456,7 +477,7 @@ func (m *ModelSettings) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 
 		var valueLine string
 		if row.kind == modelSettingText {
-			inputWidth := min(modelSettingsMaxInputWidth, max(8, possibleWidth))
+			inputWidth := min(modelSettingsMaxInputWidth, max(8, contentWidth))
 			row.input.SetWidth(inputWidth)
 			valueLine = row.input.View()
 		} else {
@@ -472,28 +493,17 @@ func (m *ModelSettings) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	}
 
 	renderedFields := lipgloss.JoinVertical(lipgloss.Left, fields...)
-
-	const scrollbarWidth = 1
-	width := lipgloss.Width(renderedFields)
 	height := lipgloss.Height(renderedFields)
 
-	// Widen the dialog so the hotkey hints fit on one line, without
-	// exceeding the available width. The help style's frame (padding)
-	// counts against the content width, so include it in the target.
-	helpText := m.help.View(m)
-	if possibleWidth > 0 {
-		width = min(possibleWidth,
-			max(width, lipgloss.Width(helpText)+
-				s.Dialog.HelpView.GetHorizontalFrameSize()))
-	}
-
 	titleStyle := s.Dialog.Title
-	header := common.DialogTitle(s, "Model Settings", width,
+	header := common.DialogTitle(s, "Model Settings", innerWidth,
 		s.Dialog.TitleGradFromColor, s.Dialog.TitleGradToColor)
 
-	helpView := s.Dialog.HelpView.Width(width).Render(helpText)
+	helpWidth := innerWidth - s.Dialog.HelpView.GetHorizontalFrameSize()
+	m.help.SetWidth(helpWidth)
+	helpView := s.Dialog.HelpView.Width(helpWidth).Render(m.help.View(m))
 	if m.err != "" {
-		helpView = s.Dialog.OAuth.ErrorText.Width(width).Render(m.err)
+		helpView = s.Dialog.OAuth.ErrorText.Width(helpWidth).Render(m.err)
 	}
 
 	availableHeight := area.Dy() - s.Dialog.View.GetVerticalFrameSize() -
@@ -501,7 +511,7 @@ func (m *ModelSettings) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 		lipgloss.Height(header) - lipgloss.Height(helpView) - 2
 	viewportHeight := min(height, modelSettingsMaxViewportHeight, max(1, availableHeight))
 
-	m.viewport.SetWidth(width)
+	m.viewport.SetWidth(contentWidth)
 	m.viewport.SetHeight(viewportHeight)
 	m.viewport.SetContent(renderedFields)
 
@@ -528,12 +538,10 @@ func (m *ModelSettings) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 // ShortHelp implements [help.KeyMap].
 func (m *ModelSettings) ShortHelp() []key.Binding {
 	bindings := []key.Binding{m.keyMap.Save}
-	// Only advertise ←/→ when the focused row can actually cycle; text
-	// rows use the arrow keys for cursor movement, and the narrower hint
-	// line leaves more room in small terminals.
-	if m.focused < len(m.settings) && m.settings[m.focused].kind == modelSettingDiscrete {
-		bindings = append(bindings, m.keyMap.Cycle)
-	}
+	// The cycle hint is always shown so the help line never changes
+	// height as focus moves between rows; the dialog always contains
+	// discrete rows where ←/→ applies.
+	bindings = append(bindings, m.keyMap.Cycle)
 	bindings = append(bindings, m.keyMap.Next, m.keyMap.Previous, m.keyMap.Close)
 	return bindings
 }
