@@ -470,25 +470,34 @@ func (c *Commands) setCommandItems(commandType CommandType) {
 	}
 }
 
-// defaultCommands returns the list of default system commands.
+// defaultCommands returns the list of default system commands. Items are
+// grouped by topic: sessions first, then model/provider configuration,
+// skills and indexing, session actions, display preferences, editors and
+// file tools, goals, and finally miscellaneous toggles with quit last.
 func (c *Commands) defaultCommands() []*CommandItem {
+	// Session management stays at the top of the list.
 	commands := []*CommandItem{
 		NewCommandItem(c.com.Styles, "new_session", "New Session", "ctrl+n", ActionNewSession{}),
 		NewCommandItem(c.com.Styles, "switch_session", "Sessions", "ctrl+s", ActionOpenDialog{SessionsID}),
 		NewCommandItem(c.com.Styles, "switch_cron_session", "Scheduled Job Sessions", "", ActionOpenDialog{CronSessionsID}),
 		NewCommandItem(c.com.Styles, "switch_cron_jobs", "Scheduled Jobs", "", ActionOpenDialog{CronJobsID}),
-		NewCommandItem(c.com.Styles, "skills", "Skills", "", ActionOpenDialog{SkillsID}),
-		NewCommandItem(c.com.Styles, "switch_model", "Switch Model", "ctrl+l", ActionOpenDialog{ModelsID}),
-		NewCommandItem(c.com.Styles, "custom_providers", "Manage Custom Providers", "", ActionOpenDialog{DialogID: ProviderManagerID}),
-		NewCommandItem(c.com.Styles, "add_custom_provider", "Add Custom Provider", "", ActionOpenDialog{DialogID: ProviderWizardID}),
 		NewCommandItem(c.com.Styles, "prune_sessions", "Prune Old Sessions", "", ActionOpenDialog{DialogID: PruneDaysID}),
-		NewCommandItem(c.com.Styles, "clear_prompt", "Clear Prompt", "ctrl+x", ActionClearPrompt{}),
 	}
 
-	// Only show compact command if there's an active session
-	if c.hasSession {
-		commands = append(commands, NewCommandItem(c.com.Styles, "summarize", "Summarize Session", "", ActionSummarize{SessionID: c.sessionID}))
-	}
+	// Model and provider configuration.
+	commands = append(commands,
+		NewCommandItem(c.com.Styles, "switch_model", "Switch Model", "ctrl+l", ActionOpenDialog{ModelsID}),
+		NewCommandItem(c.com.Styles, "model_settings", "Model Settings", "", ActionOpenDialog{
+			DialogID: ModelSettingsID,
+		}),
+		NewCommandItem(c.com.Styles, "custom_providers", "Manage Custom Providers", "", ActionOpenDialog{DialogID: ProviderManagerID}),
+		NewCommandItem(c.com.Styles, "add_custom_provider", "Add Custom Provider", "", ActionOpenDialog{DialogID: ProviderWizardID}),
+	)
+
+	// Skills and workspace indexing.
+	commands = append(commands,
+		NewCommandItem(c.com.Styles, "skills", "Skills", "", ActionOpenDialog{SkillsID}),
+	)
 
 	cfg := c.com.Config()
 	// Add codebase indexing command when codebase_index is enabled.
@@ -518,14 +527,45 @@ func (c *Commands) defaultCommands() []*CommandItem {
 		))
 	}
 
-	// Add model settings command for tuning sampling and reasoning params.
-	commands = append(commands, NewCommandItem(c.com.Styles, "model_settings", "Model Settings", "", ActionOpenDialog{
-		DialogID: ModelSettingsID,
-	}))
+	// Session actions.
+	if c.hasSession {
+		commands = append(commands, NewCommandItem(c.com.Styles, "summarize", "Summarize Session", "", ActionSummarize{SessionID: c.sessionID}))
+	}
+
+	// Display and interface preferences.
 	// Only show toggle compact mode command if window width is larger than compact breakpoint (120)
 	if c.windowWidth >= sidebarCompactModeBreakpoint && c.hasSession {
 		commands = append(commands, NewCommandItem(c.com.Styles, "toggle_sidebar", "Toggle Sidebar", "", ActionToggleCompactMode{}))
 	}
+	commands = append(commands,
+		NewCommandItem(c.com.Styles, "display_preferences", "Display Preferences", "", ActionOpenDialog{DialogID: PreferencesID}),
+	)
+
+	// Add a command for selecting notification style via picker dialog.
+	notificationLabel := "Notification Style"
+	commands = append(commands, NewCommandItem(c.com.Styles, "select_notifications", notificationLabel, "", ActionOpenDialog{DialogID: NotificationsID}))
+
+	// Add transparent background toggle.
+	transparentLabel := "Disable Background Color"
+	if cfg != nil && cfg.Options != nil && cfg.Options.TUI != nil && cfg.Options.TUI.Transparent != nil && *cfg.Options.TUI.Transparent {
+		transparentLabel = "Enable Background Color"
+	}
+	commands = append(commands, NewCommandItem(c.com.Styles, "toggle_transparent", transparentLabel, "", ActionToggleTransparentBackground{}))
+
+	if c.hasTodos || c.hasQueue {
+		var label string
+		switch {
+		case c.hasTodos && c.hasQueue:
+			label = "Toggle To-Dos/Queue"
+		case c.hasQueue:
+			label = "Toggle Queue"
+		default:
+			label = "Toggle To-Dos"
+		}
+		commands = append(commands, NewCommandItem(c.com.Styles, "toggle_pills", label, "ctrl+t", ActionTogglePills{}))
+	}
+
+	// Editors and file tools.
 	if c.hasSession {
 		cfgPrime := c.com.Config()
 		agentCfg := cfgPrime.Agents[config.AgentSystem]
@@ -554,29 +594,9 @@ func (c *Commands) defaultCommands() []*CommandItem {
 		commands = append(commands, NewCommandItem(c.com.Styles, "enable_docker_mcp", "Enable Docker MCP Catalog", "", ActionEnableDockerMCP{}).WithDisabled(disabled))
 	}
 
-	if c.hasTodos || c.hasQueue {
-		var label string
-		switch {
-		case c.hasTodos && c.hasQueue:
-			label = "Toggle To-Dos/Queue"
-		case c.hasQueue:
-			label = "Toggle Queue"
-		default:
-			label = "Toggle To-Dos"
-		}
-		commands = append(commands, NewCommandItem(c.com.Styles, "toggle_pills", label, "ctrl+t", ActionTogglePills{}))
-	}
-
-	// Add a command for selecting notification style via picker dialog.
-	notificationLabel := "Notification Style"
-	commands = append(commands, NewCommandItem(c.com.Styles, "select_notifications", notificationLabel, "", ActionOpenDialog{DialogID: NotificationsID}))
-
+	// Goals.
 	commands = append(
 		commands,
-		NewCommandItem(c.com.Styles, "toggle_yolo", "Toggle Yolo Mode", "ctrl+y", ActionToggleYoloMode{}),
-		NewCommandItem(c.com.Styles, "toggle_help", "Toggle Help", "ctrl+g", ActionToggleHelp{}),
-		NewCommandItem(c.com.Styles, "usage_stats", "Usage Stats", "", ActionOpenDialog{UsageID}),
-		NewCommandItem(c.com.Styles, "init", "Initialize Project", "", ActionInitializeProject{}),
 		NewCommandItem(c.com.Styles, "set_goal", "Set Goal", "", ActionSetGoal{}),
 		NewCommandItem(c.com.Styles, "clear_goal", "Clear Goal", "", ActionGoalClear{}),
 	)
@@ -587,15 +607,15 @@ func (c *Commands) defaultCommands() []*CommandItem {
 		commands = append(commands, NewCommandItem(c.com.Styles, "resume_goal", "Resume Goal", "", ActionGoalResume{}))
 	}
 
-	// Add transparent background toggle.
-	transparentLabel := "Disable Background Color"
-	if cfg != nil && cfg.Options != nil && cfg.Options.TUI.Transparent != nil && *cfg.Options.TUI.Transparent {
-		transparentLabel = "Enable Background Color"
-	}
-	commands = append(commands, NewCommandItem(c.com.Styles, "toggle_transparent", transparentLabel, "", ActionToggleTransparentBackground{}))
-
-	// Add display preferences dialog (thinking + per-tool output modes).
-	commands = append(commands, NewCommandItem(c.com.Styles, "display_preferences", "Display Preferences", "", ActionOpenDialog{DialogID: PreferencesID}))
+	// Miscellaneous.
+	commands = append(
+		commands,
+		NewCommandItem(c.com.Styles, "clear_prompt", "Clear Prompt", "ctrl+x", ActionClearPrompt{}),
+		NewCommandItem(c.com.Styles, "usage_stats", "Usage Stats", "", ActionOpenDialog{UsageID}),
+		NewCommandItem(c.com.Styles, "init", "Initialize Project", "", ActionInitializeProject{}),
+		NewCommandItem(c.com.Styles, "toggle_yolo", "Toggle Yolo Mode", "ctrl+y", ActionToggleYoloMode{}),
+		NewCommandItem(c.com.Styles, "toggle_help", "Toggle Help", "ctrl+g", ActionToggleHelp{}),
+	)
 
 	commands = append(
 		commands,
