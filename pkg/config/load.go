@@ -64,17 +64,8 @@ func Load(workingDir, dataDir string, debug bool) (*ConfigStore, error) {
 
 	cfg.setDefaults(workingDir, dataDir)
 
-	// Validate vector_embeddings: if enabled, an embedding model must be configured.
-	vemb := cfg.WorkspaceSearch.VectorEmbeddings
-	if vemb != nil && vemb.Enabled {
-		_, ok := cfg.Models[SelectedModelTypeEmbedding]
-		if !ok {
-			return nil, fmt.Errorf("codebase_index is enabled but no \"embedding\" model is configured in models")
-		}
-	}
-
-	// The security floor is global files plus the operator's own data
-	// directory — the only sources this workspace may not downgrade. It is
+	// The security floor is global files plus the data directory owned by
+	// the operator — the only sources this workspace may not downgrade. It is
 	// built before the workspace config path is derived: a project-level
 	// data_directory override would otherwise choose which file Load reads
 	// and where workspace-scoped writes land, ahead of the clamp.
@@ -107,14 +98,6 @@ func Load(workingDir, dataDir string, debug bool) (*ConfigStore, error) {
 			dataDir := cfg.Options.DataDirectory
 			*cfg = *merged
 			cfg.setDefaults(workingDir, dataDir)
-			// Validate vector_embeddings after workspace merge.
-			vemb := cfg.WorkspaceSearch.VectorEmbeddings
-			if vemb != nil && vemb.Enabled {
-				_, ok := cfg.Models[SelectedModelTypeEmbedding]
-				if !ok {
-					return nil, fmt.Errorf("codebase_index is enabled but no \"embedding\" model is configured in models")
-				}
-			}
 			store.config = cfg
 			store.loadedPaths = append(store.loadedPaths, store.workspacePath)
 		}
@@ -761,23 +744,10 @@ func (c *Config) setDefaults(workingDir, dataDir string) {
 		}
 	}
 
-	// Apply defaults to vector_embeddings configuration
+	// Ensure the workspace search block exists so callers can read
+	// WorkspaceSearch.FullText without a nil check; fulltext stays opt-in.
 	if c.WorkspaceSearch == nil {
 		c.WorkspaceSearch = &WorkspaceSearch{}
-	}
-	vemb := c.WorkspaceSearch.VectorEmbeddings
-	if vemb == nil {
-		c.WorkspaceSearch.VectorEmbeddings = &VectorEmbeddingIndex{}
-		vemb = c.WorkspaceSearch.VectorEmbeddings
-	}
-	if vemb.MaxChunkSize == 0 {
-		vemb.MaxChunkSize = 512
-	}
-	if vemb.ChunkOverlap == 0 {
-		vemb.ChunkOverlap = 128
-	}
-	if vemb.EmbeddingDims == 0 {
-		vemb.EmbeddingDims = 384
 	}
 
 	// Apply defaults to LSP configurations

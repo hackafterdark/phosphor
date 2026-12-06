@@ -199,7 +199,7 @@ The transcript is split into two zones:
    different lines. Failed view calls never supersede an earlier successful
    one. Applies to `view`, `view_node`, and `phosphor_docs` (path mode).
 2. **Stale search collapse.** Verbose navigation output — `grep`, `glob`,
-   `ls`, `workspace_search`, `structural_search`, `semantic_search`,
+   `ls`, `workspace_search`, `structural_search`,
    `sourcegraph`, `web_search`, `lsp_references`, `memory_search`, and
    `phosphor_docs` (query mode) — longer than 200 characters is replaced with
    a one-line summary, e.g.

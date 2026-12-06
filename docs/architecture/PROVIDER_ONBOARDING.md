@@ -122,7 +122,7 @@ flowchart TD
 
 ## Why not open the whole command menu during onboarding?
 
-Items like Sessions, Skills, Prune, or Codebase Index require the
+Items like Sessions, Skills, Prune, or Workspace Index require the
 workspace system agent, which is only initialized after a provider is
 selected (`InitSystemAgent` runs at the end of `handleSelectModel`).
 Exposing the full menu there would offer actions that cannot run yet.

@@ -46,9 +46,8 @@ searchable through the `phosphor_docs` tool or by viewing any
 | [tools/OVERVIEW.md](tools/OVERVIEW.md) | Catalog of all built-in agent tools. |
 | [tools/edit_tools.md](tools/edit_tools.md) | `edit` and `multiedit`: matching, safety, and diagnostics. |
 || [tools/SCAN_SECRETS.md](tools/SCAN_SECRETS.md) | Scanning files and git history for leaked credentials. |
-|| [tools/GIT_GH_MEDIATION.md](tools/GIT_GH_MEDIATION.md) | Host-mediated `git`/`gh` tools: repo pinning, approval tiers, push policy, PAT override, and secret hygiene. |
-| [tools/SEMANTIC_SEARCH.md](tools/SEMANTIC_SEARCH.md) | Embedding-based natural-language code search. |
-| [tools/TOOL_SEARCH.md](tools/TOOL_SEARCH.md) | Deferred MCP tool schemas and on-demand discovery. |
+||| [tools/GIT_GH_MEDIATION.md](tools/GIT_GH_MEDIATION.md) | Host-mediated `git`/`gh` tools: repo pinning, approval tiers, push policy, PAT override, and secret hygiene. |
+|| [tools/TOOL_SEARCH.md](tools/TOOL_SEARCH.md) | Deferred MCP tool schemas and on-demand discovery. |
 | [tools/WORKSPACE_SEARCH.md](tools/WORKSPACE_SEARCH.md) | Zero-API full-text search over symbols and docs. |
 | [structural_search/README.md](structural_search/README.md) | AST-based structural search with tree-sitter. |
 | [structural_search/CONFIGURATION.md](structural_search/CONFIGURATION.md) | Filtering which languages the tool advertises. |
@@ -61,8 +60,7 @@ searchable through the `phosphor_docs` tool or by viewing any
 | [COMPACTION.md](COMPACTION.md) | Auto-summarization of session history near capacity. |
 | [HISTORY_LIMIT.md](HISTORY_LIMIT.md) | Chat history pagination and rendering performance. |
 | [CONTEXT_CHAIN.md](CONTEXT_CHAIN.md) | Context values propagated through the agent system. |
-| [SYSTEM_PROMPT.md](SYSTEM_PROMPT.md) | How the modular system prompt is composed. |
-| [CODEBASE_INDEXING.md](CODEBASE_INDEXING.md) | Workspace indexing for semantic and full-text search. |
+|| [SYSTEM_PROMPT.md](SYSTEM_PROMPT.md) | How the modular system prompt is composed. |
 
 ## Memory
 

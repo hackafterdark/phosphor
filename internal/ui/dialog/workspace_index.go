@@ -124,7 +124,7 @@ func (i *WorkspaceIndexItem) setTitle(title string) {
 
 // WorkspaceIndex manages the FTS5 symbol/document workspace index. It shows
 // the live build status and offers enable, auto-update, rebuild, and clear
-// actions. It is deliberately independent of the vector-embeddings index.
+// actions.
 type WorkspaceIndex struct {
 	com   *common.Common
 	store *workspaceindex.Store

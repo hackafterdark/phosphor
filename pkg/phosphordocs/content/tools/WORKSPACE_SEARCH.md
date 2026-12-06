@@ -56,6 +56,5 @@ Returns up to `limit` results, each containing:
 ## Tips
 
 - Use `workspace_search` for fast identifier lookups and keyword searches.
-- Use `semantic_search` for conceptual/natural language queries where keyword matching falls short.
 - The `all` table option searches both symbols and docs in a single call.
-- Index size is typically 2–5× the source text — much smaller than vector embeddings.
+- Index size is typically 2–5× the source text.

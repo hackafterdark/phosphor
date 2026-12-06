@@ -34,7 +34,6 @@ import (
 	"github.com/hackafterdark/phosphor/internal/app"
 	"github.com/hackafterdark/phosphor/internal/clipboard"
 	"github.com/hackafterdark/phosphor/internal/commands"
-	"github.com/hackafterdark/phosphor/internal/embeddings"
 	"github.com/hackafterdark/phosphor/internal/fsext"
 	"github.com/hackafterdark/phosphor/internal/home"
 	"github.com/hackafterdark/phosphor/internal/lock"
@@ -204,8 +203,6 @@ type UI struct {
 	isCanceling bool
 
 	header *header
-
-	indexer *embeddings.Indexer
 
 	symbolIndex *workspaceindex.Store
 
@@ -493,10 +490,6 @@ func (m *UI) Init() tea.Cmd {
 	}
 	// load recent sessions for the landing page
 	cmds = append(cmds, m.loadRecentSessions())
-	// Auto-start codebase indexing if enabled
-	if cmd := m.autoStartCodebaseIndexing(); cmd != nil {
-		cmds = append(cmds, cmd)
-	}
 	// Start the background refreshes for the sidebar's workspace-search and
 	// memory panels; both are no-ops per tick when their underlying store
 	// isn't configured.
@@ -2079,44 +2072,6 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 		m.textarea.Reset()
 		m.attachments.Reset()
 		m.dialog.CloseDialog(dialog.CommandsID)
-	case dialog.ActionIndexCodebase:
-		if m.isAgentBusy() {
-			cmds = append(cmds, util.ReportWarn("Agent is busy, please wait..."))
-			break
-		}
-		cmds = append(cmds, m.startCodebaseIndexing())
-		m.dialog.CloseDialog(dialog.CodebaseIndexID)
-	case dialog.ActionClearCodebaseIndex:
-		cmds = append(cmds, func() tea.Msg {
-			store, err := embeddings.NewStore(m.com.Workspace.WorkingDir())
-			if err != nil {
-				return util.ReportError(err)
-			}
-			defer store.Close()
-			if err := store.Clear(context.Background()); err != nil {
-				return util.ReportError(err)
-			}
-			return util.ReportInfo("Codebase index cleared")
-		})
-		m.dialog.CloseDialog(dialog.CodebaseIndexID)
-	case dialog.ActionToggleCodebaseAutoUpdate:
-		cfg := m.com.Config()
-		vemb := cfg.WorkspaceSearch.VectorEmbeddings
-		if vemb == nil {
-			return nil
-		}
-		newVal := !vemb.AutoIndex
-		vemb.AutoIndex = newVal
-		if err := m.com.Workspace.SetConfigField(config.ScopeGlobal, "workspace_search.vector_embeddings.auto_index", newVal); err != nil {
-			cmds = append(cmds, util.ReportError(err))
-			break
-		}
-		if newVal {
-			cmds = append(cmds, util.ReportInfo("Auto-index enabled"))
-		} else {
-			cmds = append(cmds, util.ReportInfo("Auto-index disabled"))
-		}
-		m.dialog.CloseDialog(dialog.CodebaseIndexID)
 	case dialog.ActionToggleWorkspaceFullTextEnabled:
 		wi := workspaceFullText(m.com.Config())
 		newVal := !(wi != nil && wi.Enabled)
@@ -3767,54 +3722,6 @@ func (m *UI) applyToolOutputLimit(limit int) tea.Cmd {
 	)
 }
 
-// startCodebaseIndexing starts codebase indexing in the background.
-func (m *UI) startCodebaseIndexing() tea.Cmd {
-	cfg := m.com.Config()
-	vemb := cfg.WorkspaceSearch.VectorEmbeddings
-	modelCfg, ok := cfg.Models[config.SelectedModelTypeEmbedding]
-	if !ok {
-		return util.ReportWarn("No embedding model configured")
-	}
-	providerCfg := cfg.GetProviderForModel(config.SelectedModelTypeEmbedding)
-	if providerCfg == nil {
-		return util.ReportWarn("Provider not found for embedding model")
-	}
-
-	client := embeddings.NewEmbeddingClient(
-		strings.TrimRight(providerCfg.BaseURL, "/"),
-		modelCfg.Model,
-		providerCfg.APIKey,
-	)
-	store, err := embeddings.NewStore(m.com.Workspace.WorkingDir())
-	if err != nil {
-		return util.ReportError(err)
-	}
-	state := embeddings.NewIndexState()
-	// Pre-populate state from existing store data so sidebar shows correct progress on restart.
-	if count, err := store.Count(context.Background()); err == nil && count > 0 {
-		state.Update(embeddings.IndexStatusComplete, count, count, "")
-	}
-	m.indexer = embeddings.NewIndexer(client, store, state, vemb.MaxChunkSize, vemb.ChunkOverlap, nil)
-
-	go func() {
-		ctx := context.Background()
-		_ = m.indexer.IndexWorkspace(ctx, m.com.Workspace.WorkingDir(), vemb.ExcludedPaths)
-	}()
-
-	return util.ReportInfo("Codebase indexing started")
-}
-
-// autoStartCodebaseIndexing returns a command that starts codebase indexing
-// if CodebaseIndex is enabled or Auto-Update is on.
-func (m *UI) autoStartCodebaseIndexing() tea.Cmd {
-	cfg := m.com.Config()
-	vemb := cfg.WorkspaceSearch.VectorEmbeddings
-	if vemb == nil || (!vemb.Enabled && !vemb.AutoIndex) {
-		return nil
-	}
-	return m.startCodebaseIndexing()
-}
-
 // updateLayoutAndSize updates the layout and sizes of UI components.
 func (m *UI) updateLayoutAndSize() {
 	pillsHeight := m.pillsAreaHeight()
@@ -5028,10 +4935,6 @@ func (m *UI) openDialog(id string) tea.Cmd {
 		if cmd := m.openPruneDaysDialog(); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
-	case dialog.CodebaseIndexID:
-		if cmd := m.openCodebaseIndexDialog(); cmd != nil {
-			cmds = append(cmds, cmd)
-		}
 	case dialog.WorkspaceIndexID:
 		if cmd := m.openWorkspaceIndexDialog(); cmd != nil {
 			cmds = append(cmds, cmd)
@@ -5419,18 +5322,6 @@ func (m *UI) openPreferencesDialog() tea.Cmd {
 
 	preferencesDialog := dialog.NewPreferences(m.com)
 	m.dialog.OpenDialog(preferencesDialog)
-	return nil
-}
-
-// openCodebaseIndexDialog opens the codebase index management dialog.
-func (m *UI) openCodebaseIndexDialog() tea.Cmd {
-	if m.dialog.ContainsDialog(dialog.CodebaseIndexID) {
-		m.dialog.BringToFront(dialog.CodebaseIndexID)
-		return nil
-	}
-
-	codebaseIndexDialog := dialog.NewCodebaseIndexDialog(m.com)
-	m.dialog.OpenDialog(codebaseIndexDialog)
 	return nil
 }
 

@@ -499,17 +499,6 @@ func (c *Commands) defaultCommands() []*CommandItem {
 		NewCommandItem(c.com.Styles, "skills", "Skills", "", ActionOpenDialog{SkillsID}),
 	)
 
-	cfg := c.com.Config()
-	// Add codebase indexing command when codebase_index is enabled.
-	if cfg != nil && cfg.WorkspaceSearch != nil {
-		vemb := cfg.WorkspaceSearch.VectorEmbeddings
-		if vemb != nil && vemb.Enabled {
-			commands = append(commands, NewCommandItem(c.com.Styles, "codebase_index", "Codebase Index", "", ActionOpenDialog{
-				DialogID: CodebaseIndexID,
-			}))
-		}
-	}
-
 	// Workspace (FTS5) symbol search dialog. Always reachable so the feature
 	// can be turned on from the UI even when it is currently disabled.
 	commands = append(commands, NewCommandItem(c.com.Styles, "workspace_index", "Workspace Index", "", ActionOpenDialog{
@@ -546,6 +535,7 @@ func (c *Commands) defaultCommands() []*CommandItem {
 	commands = append(commands, NewCommandItem(c.com.Styles, "select_notifications", notificationLabel, "", ActionOpenDialog{DialogID: NotificationsID}))
 
 	// Add transparent background toggle.
+	cfg := c.com.Config()
 	transparentLabel := "Disable Background Color"
 	if cfg != nil && cfg.Options != nil && cfg.Options.TUI != nil && cfg.Options.TUI.Transparent != nil && *cfg.Options.TUI.Transparent {
 		transparentLabel = "Enable Background Color"

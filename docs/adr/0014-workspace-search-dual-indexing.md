@@ -1,9 +1,9 @@
 # 14. Workspace Search: Dual Indexing (FTS5 + Optional Vector Embeddings)
 
-- **Status:** Accepted
+- **Status:** Superseded
 - **Date:** 2026-07-26
 - **Authors:** Phosphor Team
-- **Superseded By:** —
+- **Superseded By:** [19. Remove Vector Embeddings from Workspace Search](0019-remove-vector-embeddings.md)
 
 ## Context
 

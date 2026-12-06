@@ -59,9 +59,8 @@ func (s SelectedModelType) String() string {
 }
 
 const (
-	SelectedModelTypeLarge     SelectedModelType = "large"
-	SelectedModelTypeSmall     SelectedModelType = "small"
-	SelectedModelTypeEmbedding SelectedModelType = "embedding"
+	SelectedModelTypeLarge SelectedModelType = "large"
+	SelectedModelTypeSmall SelectedModelType = "small"
 )
 
 const (
@@ -1461,7 +1460,7 @@ type Config struct {
 	Security *SecurityConfig `json:"security,omitempty" jsonschema:"description=Security manifest and governance options"`
 
 	// WorkspaceSearch holds settings for the unified workspace search system
-	// (FTS5 full-text + vector embeddings).
+	// (FTS5 full-text).
 	WorkspaceSearch *WorkspaceSearch `json:"workspace_search,omitempty" jsonschema:"description=Unified workspace search configuration"`
 
 	// Memory holds settings for the first-party memory vault: the agent-facing
@@ -1818,10 +1817,9 @@ func (c Config) EffectiveSensitiveFilePatterns() []string {
 }
 
 // WorkspaceSearch holds settings for the unified workspace search system
-// containing both FTS5 full-text and vector embedding configurations.
+// containing the FTS5 full-text configuration.
 type WorkspaceSearch struct {
-	FullText         *FullTextIndex        `json:"fulltext,omitempty"`
-	VectorEmbeddings *VectorEmbeddingIndex `json:"vector_embeddings,omitempty"`
+	FullText *FullTextIndex `json:"fulltext,omitempty"`
 }
 
 // FullTextIndex holds settings for the FTS5-based workspace search.
@@ -1864,16 +1862,6 @@ func (f *FullTextIndex) AutoIndexEnabled() bool {
 		return *f.AutoIndex
 	}
 	return f.Enabled
-}
-
-// VectorEmbeddingIndex holds settings for vector-based codebase search.
-type VectorEmbeddingIndex struct {
-	Enabled       bool     `json:"enabled" jsonschema:"description=Enable vector embedding indexing,default=false"`
-	AutoIndex     bool     `json:"auto_index" jsonschema:"description=Enable automatic index updates,default=false"`
-	MaxChunkSize  int      `json:"max_chunk_size,omitempty" jsonschema:"description=Maximum characters per chunk,default=512"`
-	ChunkOverlap  int      `json:"chunk_overlap,omitempty" jsonschema:"description=Overlap in characters between chunks,default=128"`
-	ExcludedPaths []string `json:"excluded_paths,omitempty" jsonschema:"description=Patterns to exclude from indexing"`
-	EmbeddingDims int      `json:"embedding_dims,omitempty" jsonschema:"description=Embedding dimensionality,default=384"`
 }
 
 // Memory holds the settings for the first-party memory vault. It is the human-
@@ -2124,7 +2112,6 @@ func allToolNames() []string {
 		"structural_search",
 		"reload_queries",
 		"sourcegraph",
-		"semantic_search",
 		"workspace_search",
 		"memory",
 		"memory_search",

@@ -7,7 +7,6 @@ Search it with the `phosphor_docs` tool, or open a file below with the
 ## Index
 
 - [CLI Reference](phosphor://docs/CLI.md)
-- [Codebase Indexing](phosphor://docs/CODEBASE_INDEXING.md)
 - [Context Window Compaction (Auto-Summarization)](phosphor://docs/COMPACTION.md)
 - [Configuration](phosphor://docs/CONFIGURATION.md)
 - [Agent Context Chain](phosphor://docs/CONTEXT_CHAIN.md)
@@ -67,7 +66,6 @@ Search it with the `phosphor_docs` tool, or open a file below with the
 - [Mediated `git` and `gh` Tools](phosphor://docs/tools/GIT_GH_MEDIATION.md)
 - [Agent Tools Overview](phosphor://docs/tools/OVERVIEW.md)
 - [Scan Secrets](phosphor://docs/tools/SCAN_SECRETS.md)
-- [Semantic Search](phosphor://docs/tools/SEMANTIC_SEARCH.md)
 - [Tool Search (Deferred MCP Tool Schemas)](phosphor://docs/tools/TOOL_SEARCH.md)
 - [Workspace Search (FTS5)](phosphor://docs/tools/WORKSPACE_SEARCH.md)
 - [Edit and Multi-Edit Tools](phosphor://docs/tools/edit_tools.md)
