@@ -1,0 +1,43 @@
+{
+  "providers": {
+    "cyber-frost-qwen4": {
+      "name": "Cyber Frost Qwen4 (vLLM)",
+      "type": "openai-compat",
+      "base_url": "http://100.70.13.36:8000/v1",
+      "api_key": "EMPTY",
+      "discover_models": false,
+      "models": [
+        {
+          "id": "Qwen/Qwen4-35B-A3B",
+          "name": "Qwen4-35B-A3B (Cyber Frost)",
+          "context_window": 300000,
+          "can_reason": true,
+          "supports_attachments": true
+        }
+      ]
+    }
+  },
+  "models": {
+    "large": {
+      "model": "Qwen/Qwen4-35B-A3B",
+      "provider": "cyber-frost-qwen4",
+      "max_tokens": 32768
+    },
+    "small": {
+      "model": "Qwen/Qwen4-35B-A3B",
+      "provider": "cyber-frost-qwen4",
+      "max_tokens": 32768
+    }
+  },
+  "options": {
+    "auto_lsp": true,
+    "agent": {
+      "max_consecutive_tool_failures_headless": 8,
+      "microcompaction": {
+        "enabled": true,
+        "threshold": 0.5,
+        "retention_turns": 8
+      }
+    }
+  }
+}

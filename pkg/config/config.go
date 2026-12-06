@@ -1585,6 +1585,14 @@ type EgressIsolationConfig struct {
 	// AllowedHosts is the egress destination allowlist the broker enforces. Deny-by-
 	// default: an empty list permits no destination.
 	AllowedHosts []string `json:"allowed_hosts,omitempty" jsonschema:"description=Hosts the egress broker may resolve sentinels toward (deny by default)"`
+	// DeniedHosts is the egress destination blocklist. Checked before AllowedHosts,
+	// so a host matching both is denied. Uses the same glob/subdomain matching as
+	// AllowedHosts.
+	DeniedHosts []string `json:"denied_hosts,omitempty" jsonschema:"description=Hosts the egress broker refuses even if otherwise allowed"`
+	// DefaultPolicy controls behavior when AllowedHosts is empty. Empty or "deny"
+	// preserves the fail-closed default (deny all); "allow" opts into open egress
+	// with only the blocklist and protocol guards applied.
+	DefaultPolicy string `json:"default_policy,omitempty" jsonschema:"description=Behavior when allowed_hosts is empty: deny (default) or allow"`
 	// DenyPrivateIPs refuses literal-IP destinations in the loopback/private/link-
 	// local/metadata ranges even if allowlisted. Tri-state: nil means enabled.
 	DenyPrivateIPs *bool `json:"deny_private_ips,omitempty" jsonschema:"description=Refuse private and reserved IP destinations at the broker,defaults=true"`
@@ -1631,6 +1639,9 @@ func (e *EgressIsolationConfig) ValidateEgressUpstreamProxy() error {
 	}
 	if e.CABundle != "" && !filepath.IsAbs(e.CABundle) {
 		return fmt.Errorf("egress.ca_bundle: must be an absolute path, got %q", e.CABundle)
+	}
+	if e.DefaultPolicy != "" && e.DefaultPolicy != "deny" && e.DefaultPolicy != "allow" {
+		return fmt.Errorf("egress.default_policy: must be \"deny\" or \"allow\", got %q", e.DefaultPolicy)
 	}
 	return nil
 }
@@ -1755,6 +1766,24 @@ func (c Config) EffectiveEgressAllowedHosts() []string {
 		return nil
 	}
 	return c.Security.EgressIsolation.AllowedHosts
+}
+
+// EffectiveEgressDeniedHosts is the broker's destination blocklist. Checked before
+// AllowedHosts, so a host matching both is denied.
+func (c Config) EffectiveEgressDeniedHosts() []string {
+	if c.Security == nil || c.Security.EgressIsolation == nil {
+		return nil
+	}
+	return c.Security.EgressIsolation.DeniedHosts
+}
+
+// EgressDefaultPolicy is the broker's default policy when AllowedHosts is empty.
+// Empty or "deny" preserves fail-closed behavior; "allow" opts into open egress.
+func (c Config) EgressDefaultPolicy() string {
+	if c.Security == nil || c.Security.EgressIsolation == nil {
+		return ""
+	}
+	return c.Security.EgressIsolation.DefaultPolicy
 }
 
 // ShouldDenyEgressPrivateIPs reports whether the broker refuses private and reserved

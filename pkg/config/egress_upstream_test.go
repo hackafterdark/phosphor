@@ -42,6 +42,24 @@ func TestValidateEgressUpstreamProxy(t *testing.T) {
 			name: "empty fields accepted",
 			cfg:  EgressIsolationConfig{},
 		},
+		{
+			name: "default_policy deny accepted",
+			cfg:  EgressIsolationConfig{DefaultPolicy: "deny"},
+		},
+		{
+			name: "default_policy allow accepted",
+			cfg:  EgressIsolationConfig{DefaultPolicy: "allow"},
+		},
+		{
+			name:    "default_policy invalid rejected",
+			cfg:     EgressIsolationConfig{DefaultPolicy: "invalid"},
+			wantErr: true,
+		},
+		{
+			name:    "default_policy typo rejected",
+			cfg:     EgressIsolationConfig{DefaultPolicy: "ALLOW"},
+			wantErr: true,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

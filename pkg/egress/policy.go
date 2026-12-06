@@ -34,6 +34,13 @@ type Policy struct {
 	// itself plus ".example.com" subdomains). Matching is case-insensitive and
 	// ignores any port.
 	AllowedHosts []string
+	// DeniedHosts is the destination blocklist. Checked before AllowedHosts, so a
+	// host matching both is denied. Uses the same matching logic as AllowedHosts.
+	DeniedHosts []string
+	// DefaultPolicy controls behavior when AllowedHosts is empty. Empty or "deny"
+	// preserves the fail-closed default (deny all); "allow" opts into open egress
+	// with only the blocklist and protocol guards applied.
+	DefaultPolicy string
 	// DenyPrivateIPs refuses destinations whose resolved addresses fall in the
 	// loopback, private/RFC1918, link-local, and cloud-metadata ranges even if
 	// they would otherwise be allowlisted.
@@ -116,8 +123,8 @@ func (p Policy) Check(target *url.URL) (Action, string) {
 }
 
 // CheckHost judges a CONNECT tunnel or a bare host[:port] the broker is asked to
-// open. It applies the same allowlist, port, and private-IP rules as Check so the
-// tunnel decision and the request decision cannot disagree.
+// open. It applies the same allowlist, blocklist, port, and private-IP rules as
+// Check so the tunnel decision and the request decision cannot disagree.
 func (p Policy) CheckHost(hostport string) (Action, string) {
 	host, port := splitHostPort(hostport)
 	host = stripHostPort(host)
@@ -127,8 +134,20 @@ func (p Policy) CheckHost(hostport string) (Action, string) {
 	if p.DenyPrivateIPs && p.deniedIP(host) {
 		return Deny, "refused private or reserved ip destination: " + host
 	}
-	if !p.hostAllowed(host) {
-		return Deny, "destination not in the egress allowlist: " + host
+	// Explicit denylist takes precedence over allowlist and default policy.
+	if p.hostDenied(host) {
+		return Deny, "destination explicitly denied: " + host
+	}
+	// If allowlist is set, only allowlisted hosts pass.
+	if len(p.AllowedHosts) > 0 {
+		if !p.hostAllowed(host) {
+			return Deny, "destination not in the egress allowlist: " + host
+		}
+	} else {
+		// No allowlist: fall back to default policy.
+		if p.DefaultPolicy != "allow" {
+			return Deny, "destination not in the egress allowlist: " + host
+		}
 	}
 	if p.HTTPSOnly && !isHTTPSPort(port) {
 		return Deny, "only https egress is permitted"
@@ -197,6 +216,41 @@ func (p Policy) ControlContext(_ context.Context, _, address string, _ syscall.R
 func (p Policy) hostAllowed(host string) bool {
 	h := strings.ToLower(strings.TrimSuffix(host, "."))
 	for _, pattern := range p.AllowedHosts {
+		pat := strings.ToLower(strings.TrimSpace(pattern))
+		if pat == "" {
+			continue
+		}
+		pat = strings.TrimSuffix(stripHostPort(pat), ".")
+		if pat == "" {
+			continue
+		}
+		switch {
+		case pat == h:
+			return true
+		case strings.HasPrefix(pat, "*."):
+			// "*.example.com" matches a single left label of example.com.
+			suffix := pat[1:] // ".example.com"
+			if strings.HasSuffix(h, suffix) && h != suffix[1:] {
+				label := strings.TrimSuffix(h, suffix)
+				if label != "" && !strings.Contains(label, ".") {
+					return true
+				}
+			}
+		default:
+			// A bare domain is treated as "itself or a subdomain of it", which is
+			// the usual operator intent when they list a zone name.
+			if h == pat || strings.HasSuffix(h, "."+pat) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hostDenied reports whether host matches any blocklist entry.
+func (p Policy) hostDenied(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, pattern := range p.DeniedHosts {
 		pat := strings.ToLower(strings.TrimSpace(pattern))
 		if pat == "" {
 			continue

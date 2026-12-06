@@ -956,6 +956,8 @@ func (c *coordinator) buildAgent(ctx context.Context, prompt *prompt.Prompt, age
 			Enabled:        true,
 			HTTPSOnly:      c.cfg.Config().ShouldEgressHTTPSONly(),
 			AllowedHosts:   c.cfg.Config().EffectiveEgressAllowedHosts(),
+			DeniedHosts:    c.cfg.Config().EffectiveEgressDeniedHosts(),
+			DefaultPolicy:  c.cfg.Config().EgressDefaultPolicy(),
 			DenyPrivateIPs: c.cfg.Config().ShouldDenyEgressPrivateIPs(),
 			MaxBodyBytes:   c.cfg.Config().EgressMaxBodyBytes(),
 		}
