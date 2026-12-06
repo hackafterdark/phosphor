@@ -31,7 +31,7 @@ searchable through the `phosphor_docs` tool or by viewing any
 | [configuration/SECURITY.md](configuration/SECURITY.md) | Egress, redaction, read-only mode. |
 | [configuration/OBSERVABILITY.md](configuration/OBSERVABILITY.md) | OTel traces, log files. |
 | [configuration/SERVICES.md](configuration/SERVICES.md) | OpenAI API, cron, memory-graph services. |
-| [configuration/WORKSPACE_SEARCH.md](configuration/WORKSPACE_SEARCH.md) | FTS5 and vector indexing. |
+| [configuration/WORKSPACE_SEARCH.md](configuration/WORKSPACE_SEARCH.md) | FTS5 full-text indexing. |
 | [configuration/MEMORY.md](configuration/MEMORY.md) | Durable memory vault. |
 | [THEMES.md](THEMES.md) | Customizing the color scheme and branding via theme files. |
 | [LOGO_CUSTOMIZATION.md](LOGO_CUSTOMIZATION.md) | Logo text and FIGlet font settings. |
@@ -45,9 +45,9 @@ searchable through the `phosphor_docs` tool or by viewing any
 | --- | --- |
 | [tools/OVERVIEW.md](tools/OVERVIEW.md) | Catalog of all built-in agent tools. |
 | [tools/edit_tools.md](tools/edit_tools.md) | `edit` and `multiedit`: matching, safety, and diagnostics. |
-|| [tools/SCAN_SECRETS.md](tools/SCAN_SECRETS.md) | Scanning files and git history for leaked credentials. |
-||| [tools/GIT_GH_MEDIATION.md](tools/GIT_GH_MEDIATION.md) | Host-mediated `git`/`gh` tools: repo pinning, approval tiers, push policy, PAT override, and secret hygiene. |
-|| [tools/TOOL_SEARCH.md](tools/TOOL_SEARCH.md) | Deferred MCP tool schemas and on-demand discovery. |
+| [tools/SCAN_SECRETS.md](tools/SCAN_SECRETS.md) | Scanning files and git history for leaked credentials. |
+| [tools/GIT_GH_MEDIATION.md](tools/GIT_GH_MEDIATION.md) | Host-mediated `git`/`gh` tools: repo pinning, approval tiers, push policy, PAT override, and secret hygiene. |
+| [tools/TOOL_SEARCH.md](tools/TOOL_SEARCH.md) | Deferred MCP tool schemas and on-demand discovery. |
 | [tools/WORKSPACE_SEARCH.md](tools/WORKSPACE_SEARCH.md) | Zero-API full-text search over symbols and docs. |
 | [structural_search/README.md](structural_search/README.md) | AST-based structural search with tree-sitter. |
 | [structural_search/CONFIGURATION.md](structural_search/CONFIGURATION.md) | Filtering which languages the tool advertises. |
@@ -60,7 +60,7 @@ searchable through the `phosphor_docs` tool or by viewing any
 | [COMPACTION.md](COMPACTION.md) | Auto-summarization of session history near capacity. |
 | [HISTORY_LIMIT.md](HISTORY_LIMIT.md) | Chat history pagination and rendering performance. |
 | [CONTEXT_CHAIN.md](CONTEXT_CHAIN.md) | Context values propagated through the agent system. |
-|| [SYSTEM_PROMPT.md](SYSTEM_PROMPT.md) | How the modular system prompt is composed. |
+| [SYSTEM_PROMPT.md](SYSTEM_PROMPT.md) | How the modular system prompt is composed. |
 
 ## Memory
 

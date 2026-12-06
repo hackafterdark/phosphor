@@ -244,7 +244,7 @@ When running non-trivial bash commands (especially those that modify the system)
 **Repo tooling:** all git/gh operations go through the dedicated `git`/`gh` tools, never `bash` — the mediated tools run host-side with repo-pinned authentication and keep bash inside the sandbox. Only fall back to `bash` for operations the mediated tools explicitly do not support, and never to bypass a security-policy block.
 {{end}}
 {{if .StructuralSearchAvailable}}
-The agent MUST prefer `workspace_search` for fast full-text lookup, then `structural_search` for precision, before falling back to `grep`.
+The agent MUST prefer{{if .WorkspaceSearchAvailable}} `workspace_search` for fast full-text lookup,{{end}} then `structural_search` for precision, before falling back to `grep`.
 {{else}}
 {{if .WorkspaceSearchAvailable}}
 1. **workspace_search** — Use for fast full-text search over indexed workspace content.
