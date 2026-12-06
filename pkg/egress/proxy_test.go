@@ -84,8 +84,8 @@ func TestProxyRequiresAuthAndDeniesByDefault(t *testing.T) {
 	defer p.Close()
 	require.NotEmpty(t, p.AuthToken())
 
-	// CONNECT to a host with no authorization is rejected with 401.
-	require.Equal(t, "401", connectStatus(t, p, p.AuthToken(), false))
+	// CONNECT to a host with no authorization is challenged with 407.
+	require.Equal(t, "407", connectStatus(t, p, p.AuthToken(), false))
 	// CONNECT with authorization to a host the (empty) allowlist does not name is 403.
 	require.Equal(t, "403", connectStatus(t, p, p.AuthToken(), true))
 }
@@ -115,8 +115,8 @@ func TestProxyEnv(t *testing.T) {
 	defer p.Close()
 
 	env := strings.Join(p.ProxyEnv(), "\n")
-	require.Contains(t, env, "HTTP_PROXY=http://"+p.AuthToken()+"@"+p.Addr())
-	require.Contains(t, env, "HTTPS_PROXY=http://"+p.AuthToken()+"@"+p.Addr())
+	require.Contains(t, env, "HTTP_PROXY=http://"+p.AuthToken()+":"+p.AuthToken()+"@"+p.Addr())
+	require.Contains(t, env, "HTTPS_PROXY=http://"+p.AuthToken()+":"+p.AuthToken()+"@"+p.Addr())
 	require.Contains(t, env, "PHOSPHOR_PROXY_AUTH="+p.AuthToken())
 	require.NotContains(t, env, "snapcraft")
 	require.Contains(t, env, "NO_PROXY=localhost,127.0.0.1,::1")
@@ -141,7 +141,7 @@ func TestProxyAuthorizationAcceptsStandardBasicForm(t *testing.T) {
 	resp, err = client.Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
-	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	require.Equal(t, http.StatusProxyAuthRequired, resp.StatusCode)
 }
 
 // connectStatus opens a raw connection to the broker, sends a CONNECT request (with

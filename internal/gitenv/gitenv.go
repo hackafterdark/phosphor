@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hackafterdark/phosphor/pkg/egress"
 )
 
 // Kind selects how credential-handling keys are neutralized.
@@ -63,6 +65,22 @@ var envDrop = map[string]bool{
 // family; GIT_ATTR_NOSYSTEM is re-added explicitly by the builders.
 var envDropPrefixes = []string{
 	"GIT_CONFIG_", "GIT_ATTR",
+}
+
+// proxyEnvKeys are the ambient proxy variables stripped before the
+// broker's proxy entries are appended: libc getenv resolves duplicate
+// keys to the first match, so an ambient HTTPS_PROXY would silently win
+// over the broker entry appended after it.
+var proxyEnvKeys = map[string]bool{
+	"HTTP_PROXY":          true,
+	"http_proxy":          true,
+	"HTTPS_PROXY":         true,
+	"https_proxy":         true,
+	"NO_PROXY":            true,
+	"no_proxy":            true,
+	"ALL_PROXY":           true,
+	"all_proxy":           true,
+	"PHOSPHOR_PROXY_AUTH": true,
 }
 
 // falseProgram returns a command that reliably fails, used to
@@ -233,11 +251,27 @@ func probeEnv() []string {
 // per-invocation overrides (e.g. blanked filter drivers).
 func buildEnv(kind Kind, extra ...[2]string) []string {
 	host.probe()
+	// When the egress broker routes subprocesses, network-kind git
+	// invocations traverse it: the broker proxy entries are appended
+	// below, and the SSH transport is neutralized because the broker
+	// only brokers HTTP/HTTPS — an ssh:// remote would otherwise
+	// sidestep denied_hosts/allowed_hosts over port 22.
+	var proxyEnv []string
+	sshCmd := host.sshCmd
+	if kind == KindNetwork {
+		if proxyEnv = egress.SubprocessProxyEnv(); proxyEnv != nil {
+			prog, arg := falseProgram()
+			sshCmd = prog
+			if arg != "" {
+				sshCmd += " " + arg
+			}
+		}
+	}
 	overrides := [][2]string{
 		{"core.hooksPath", os.DevNull},
 		{"core.fsmonitor", "false"},
 		{"safe.bareRepository", "explicit"},
-		{"core.sshCommand", host.sshCmd},
+		{"core.sshCommand", sshCmd},
 		// ext:: remote helpers and the ext transport protocol allow
 		// repo config to spawn arbitrary commands.
 		{"protocol.ext.allow", "never"},
@@ -284,10 +318,15 @@ func buildEnv(kind Kind, extra ...[2]string) []string {
 		}
 	}
 	overrides = append(overrides, extra...)
-	env := make([]string, 0, len(os.Environ())+2*len(overrides)+8)
+	env := make([]string, 0, len(os.Environ())+2*len(overrides)+8+len(proxyEnv))
 	for _, kv := range os.Environ() {
 		key, _, _ := strings.Cut(kv, "=")
 		if envDrop[key] {
+			continue
+		}
+		// Ambient proxy variables must not shadow the broker entries
+		// appended below.
+		if proxyEnv != nil && proxyEnvKeys[key] {
 			continue
 		}
 		drop := false
@@ -319,6 +358,7 @@ func buildEnv(kind Kind, extra ...[2]string) []string {
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_MERGE_AUTOEDIT=no",
 	)
+	env = append(env, proxyEnv...)
 	return env
 }
 
@@ -332,6 +372,113 @@ func Env(kind Kind) []string {
 // for this kind (used by tests and callers that need to reason about it).
 func CredentialNeutralized(kind Kind) bool {
 	return kind == KindLocal
+}
+
+// --- egress transport checks -----------------------------------------
+
+// checkRemoteTransportUnderEgress fails closed when the egress broker
+// routes subprocesses and the target of a network git command resolves
+// to a transport the broker cannot broker. The broker only brokers
+// HTTP/HTTPS; an SSH or git:// remote would sidestep
+// denied_hosts/allowed_hosts over a non-brokered port. The
+// core.sshCommand override in buildEnv is the hard backstop for the
+// same case; this check turns it into a clear, early error.
+//
+// The target is the first non-flag positional argument (default
+// "origin"); it may be a remote name or a literal URL. Remote names are
+// resolved via `git remote get-url`, which applies url.*.insteadOf
+// rewriting — the same rewriting git applies when it dials. An
+// unresolvable target is not an error here: the command's own error
+// reporting covers it.
+func checkRemoteTransportUnderEgress(ctx context.Context, dir string, args []string) error {
+	if egress.SubprocessProxyEnv() == nil {
+		return nil
+	}
+	target := ""
+	for _, a := range args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			target = a
+			break
+		}
+	}
+	if target == "" {
+		target = "origin"
+	}
+	rawURL := target
+	if !looksLikeURL(target) {
+		resolved, err := resolveRemoteURL(ctx, dir, target)
+		if err != nil {
+			return nil
+		}
+		rawURL = resolved
+	}
+	if isUnbrokeredTransport(rawURL) {
+		if looksLikeURL(target) {
+			return fmt.Errorf("gitenv: refusing %s: the requested remote resolves to a transport that bypasses egress isolation; only http, https, and file remotes are allowed while the egress broker is armed", args[0])
+		}
+		return fmt.Errorf("gitenv: refusing %s: remote %q resolves to a transport that bypasses egress isolation; only http, https, and file remotes are allowed while the egress broker is armed", args[0], target)
+	}
+	return nil
+}
+
+// resolveRemoteURL returns the effective URL of the named remote,
+// including url.*.insteadOf rewriting. It runs with the local-kind
+// neutralized environment; the probe is read-only and short-lived.
+func resolveRemoteURL(ctx context.Context, dir, name string) (string, error) {
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	// codeql[go/command-injection]
+	cmd := exec.CommandContext(cctx, "git", "--no-pager", "remote", "get-url", name)
+	cmd.Dir = dir
+	cmd.Env = buildEnv(KindLocal)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// looksLikeURL reports whether s is a literal remote URL rather than a
+// remote name: an explicit scheme (http://, ssh://, file://) or scp-like
+// syntax ([user@]host:path).
+func looksLikeURL(s string) bool {
+	return strings.Contains(s, "://") || isScpLikeURL(s)
+}
+
+// isUnbrokeredTransport reports whether a remote URL uses a transport
+// the egress broker cannot broker. Only HTTP/HTTPS are brokered; SSH
+// (ssh:// and scp-like forms) and the bare git:// protocol would
+// sidestep policy.
+func isUnbrokeredTransport(rawURL string) bool {
+	lower := strings.ToLower(rawURL)
+	if strings.HasPrefix(lower, "ssh://") || strings.HasPrefix(lower, "git://") {
+		return true
+	}
+	return isScpLikeURL(rawURL)
+}
+
+// isScpLikeURL reports whether s is a scp-like git URL
+// ([user@]host:path). Windows drive-letter paths (C:\...) and URLs with
+// an explicit scheme are excluded.
+func isScpLikeURL(s string) bool {
+	if strings.Contains(s, "://") {
+		return false
+	}
+	i := strings.IndexByte(s, ':')
+	if i <= 0 {
+		return false
+	}
+	if strings.Contains(s[:i], "/") {
+		return false
+	}
+	if i == 1 && isASCIILetter(s[0]) {
+		return false
+	}
+	return true
+}
+
+func isASCIILetter(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
 // --- run helpers -----------------------------------------------------
@@ -503,6 +650,11 @@ func Run(ctx context.Context, dir string, timeout time.Duration, maxOutput int, 
 	switch args[0] {
 	case "fetch", "pull", "push", "ls-remote":
 		kind = KindNetwork
+	}
+	if kind == KindNetwork {
+		if err := checkRemoteTransportUnderEgress(ctx, dir, args); err != nil {
+			return "", 0, err
+		}
 	}
 	// Display-filter flags go directly after the subcommand: anything
 	// appended after a `--` pathspec separator would be parsed as a

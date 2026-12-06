@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hackafterdark/phosphor/pkg/config"
+	"github.com/hackafterdark/phosphor/pkg/egress"
 	"github.com/stretchr/testify/require"
 )
 
@@ -49,6 +50,29 @@ func TestGhNeutralizedEnv(t *testing.T) {
 	// GH_REPO redirects `gh api` endpoint templating; the tool injects
 	// the pinned repo itself, so the host value must never survive.
 	require.NotContains(t, joined, "GH_REPO=evil/repo")
+}
+
+func TestGhNeutralizedEnv_BrokerProxyInjection(t *testing.T) {
+	t.Cleanup(func() { egress.ResetBrokerForTest() })
+
+	// Broker inactive: gh's environment carries no proxy routing.
+	egress.ResetBrokerForTest()
+	env := ghNeutralizedEnv(config.ToolGh{})
+	joined := strings.Join(env, "\n")
+	require.NotContains(t, joined, "PHOSPHOR_PROXY_AUTH")
+	require.NotContains(t, joined, "HTTP_PROXY=")
+
+	// Broker armed with routing: gh inherits the broker proxy entries.
+	// gh is a Go client, which sends Proxy-Authorization preemptively
+	// from the proxy URL userinfo, so it authenticates without a 407
+	// challenge.
+	egress.ResetBrokerForTest()
+	require.NoError(t, egress.Start(egress.Policy{Enabled: true, HTTPSOnly: false, DefaultPolicy: "allow"}, true))
+	env = ghNeutralizedEnv(config.ToolGh{})
+	joined = strings.Join(env, "\n")
+	require.Contains(t, joined, "PHOSPHOR_PROXY_AUTH=")
+	require.Contains(t, joined, "HTTP_PROXY=http://")
+	require.Contains(t, joined, "http_proxy=http://")
 }
 
 func TestGhNeutralizedEnv_TokenOverride(t *testing.T) {
