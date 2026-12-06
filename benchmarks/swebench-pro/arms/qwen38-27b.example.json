@@ -1,0 +1,43 @@
+{
+  "providers": {
+    "GB10-sglang": {
+      "name": "GB10-sglang",
+      "type": "openai-compat",
+      "base_url": "http://192.168.0.200:8888/v1",
+      "api_key": "EMPTY",
+      "discover_models": false,
+      "models": [
+        {
+          "id": "qwen3.8-27b-sglang",
+          "name": "Qwen3.8-27B (SGLang)",
+          "context_window": 262144,
+          "can_reason": true,
+          "supports_attachments": true
+        }
+      ]
+    }
+  },
+  "models": {
+    "large": {
+      "model": "qwen3.8-27b-sglang",
+      "provider": "GB10-sglang",
+      "max_tokens": 32768
+    },
+    "small": {
+      "model": "qwen3.8-27b-sglang",
+      "provider": "GB10-sglang",
+      "max_tokens": 32768
+    }
+  },
+  "options": {
+    "auto_lsp": true,
+    "agent": {
+      "max_consecutive_tool_failures_headless": 8,
+      "microcompaction": {
+        "enabled": true,
+        "threshold": 0.5,
+        "retention_turns": 8
+      }
+    }
+  }
+}
