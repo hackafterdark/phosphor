@@ -109,10 +109,6 @@
       "auto_index": true,
       "exclude_patterns": ["node_modules/**", "dist/**"],
       "max_file_size": 1048576
-    },
-    "vector_embeddings": {
-      "enabled": false,
-      "auto_index": false
     }
   },
 

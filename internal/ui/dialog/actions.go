@@ -86,8 +86,7 @@ type (
 	ActionSummarize         struct {
 		SessionID string
 	}
-	ActionClearPrompt   struct{}
-	ActionIndexCodebase struct{}
+	ActionClearPrompt struct{}
 	// ActionModelSettings is a message indicating the user saved model
 	// settings from the model settings dialog. Text fields are always set
 	// (nil clears the override); Thinking, EnableThinking, and

@@ -232,23 +232,19 @@ When running non-trivial bash commands (especially those that modify the system)
 {{if .WorkspaceSearchAvailable}}
 0. **workspace_search** — Use first for fast, zero-API full-text search over the workspace FTS5 index (symbols and docs). Instant results, no network calls.
 {{end}}
-{{if .SemanticSearchAvailable}}
-1. **semantic_search** — Use for high-level or conceptual queries when the target file/function name is unknown. Returns semantically similar code chunks to narrow the search space. Do not call in parallel with other tools.
-
-{{end}}
 {{if .StructuralSearchAvailable}}
-2. **structural_search** — Use for precise code navigation by AST structure (functions, structs, calls, etc.). Follow up on file paths returned by semantic_search to zero in on exact locations.
+1. **structural_search** — Use for precise code navigation by AST structure (functions, structs, calls, etc.).
 
 {{end}}
-3. **grep** — Reserved for unstructured keyword searches (error messages, literal strings). Prohibited for syntax-based searches when structural_search is available.
+2. **grep** — Reserved for unstructured keyword searches (error messages, literal strings). Prohibited for syntax-based searches when structural_search is available.
 
-4. **LSP/View** — For symbol resolution, diagnostics, or reading file content after a search tool has identified the target location.
+3. **LSP/View** — For symbol resolution, diagnostics, or reading file content after a search tool has identified the target location.
 
 {{if or .GitTooling .GhTooling}}
 **Repo tooling:** all git/gh operations go through the dedicated `git`/`gh` tools, never `bash` — the mediated tools run host-side with repo-pinned authentication and keep bash inside the sandbox. Only fall back to `bash` for operations the mediated tools explicitly do not support, and never to bypass a security-policy block.
 {{end}}
-{{if and .SemanticSearchAvailable .StructuralSearchAvailable}}
-The agent MUST prefer `workspace_search` for fast full-text lookup, `semantic_search` for semantic discovery, then `structural_search` for precision, before falling back to `grep`.
+{{if .StructuralSearchAvailable}}
+The agent MUST prefer{{if .WorkspaceSearchAvailable}} `workspace_search` for fast full-text lookup,{{end}} then `structural_search` for precision, before falling back to `grep`.
 {{else}}
 {{if .WorkspaceSearchAvailable}}
 1. **workspace_search** — Use for fast full-text search over indexed workspace content.

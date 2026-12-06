@@ -51,7 +51,6 @@ type Prompt struct {
 	platform                  string
 	workingDir                string
 	structuralSearchAvailable bool
-	semanticSearchAvailable   bool
 	workspaceSearchOverride   *bool
 	gitTooling                *bool
 	ghTooling                 *bool
@@ -74,7 +73,6 @@ type PromptDat struct {
 	GlobalContextFiles        []ContextFile
 	AvailSkillXML             string
 	StructuralSearchAvailable bool
-	SemanticSearchAvailable   bool
 	WorkspaceSearchAvailable  bool
 	MemoryAvailable           bool
 	CriticalRules             string
@@ -99,7 +97,6 @@ type RulesView struct {
 	IsGitRepo                 bool
 	Platform                  string
 	StructuralSearchAvailable bool
-	SemanticSearchAvailable   bool
 	WorkspaceSearchAvailable  bool
 }
 
@@ -143,7 +140,6 @@ type CodingProtocolView struct {
 	GitStatus                 string
 	Platform                  string
 	StructuralSearchAvailable bool
-	SemanticSearchAvailable   bool
 	WorkspaceSearchAvailable  bool
 }
 
@@ -176,12 +172,6 @@ func WithWorkingDir(workingDir string) Option {
 func WithStructuralSearchAvailable(available bool) Option {
 	return func(p *Prompt) {
 		p.structuralSearchAvailable = available
-	}
-}
-
-func WithSemanticSearchAvailable(available bool) Option {
-	return func(p *Prompt) {
-		p.semanticSearchAvailable = available
 	}
 }
 
@@ -288,7 +278,6 @@ func (p *Prompt) Build(ctx context.Context, provider, model string, store *confi
 		IsGitRepo:                 d.IsGitRepo,
 		Platform:                  d.Platform,
 		StructuralSearchAvailable: d.StructuralSearchAvailable,
-		SemanticSearchAvailable:   d.SemanticSearchAvailable,
 		WorkspaceSearchAvailable:  d.WorkspaceSearchAvailable,
 	})
 	if err != nil {
@@ -336,7 +325,6 @@ func (p *Prompt) Build(ctx context.Context, provider, model string, store *confi
 		GitStatus:                 d.GitStatus,
 		Platform:                  d.Platform,
 		StructuralSearchAvailable: d.StructuralSearchAvailable,
-		SemanticSearchAvailable:   d.SemanticSearchAvailable,
 		WorkspaceSearchAvailable:  d.WorkspaceSearchAvailable,
 	})
 	if err != nil {
@@ -519,7 +507,6 @@ func (p *Prompt) promptData(ctx context.Context, provider, model string, store *
 		Date:                      p.now().Format("1/2/2006"),
 		AvailSkillXML:             availSkillXML,
 		StructuralSearchAvailable: p.structuralSearchAvailable,
-		SemanticSearchAvailable:   p.semanticSearchAvailable,
 		WorkspaceSearchAvailable:  p.workspaceSearchOrDefault(cfg),
 		MemoryAvailable:           cfg.Memory.EnabledOrAuto(),
 	}

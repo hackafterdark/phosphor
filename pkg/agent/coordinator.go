@@ -273,11 +273,8 @@ func NewCoordinator(
 		return nil, errSystemAgentNotConfigured
 	}
 
-	vemb := cfg.Config().WorkspaceSearch.VectorEmbeddings
-	semanticSearchAvailable := vemb != nil && (vemb.Enabled || vemb.AutoIndex)
 	prompt, err := systemPrompt(
 		prompt.WithWorkingDir(c.cfg.WorkingDir()),
-		prompt.WithSemanticSearchAvailable(semanticSearchAvailable),
 	)
 	if err != nil {
 		return nil, err
@@ -1199,12 +1196,6 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 	ft := c.cfg.Config().WorkspaceSearch.FullText
 	if ft != nil && (ft.Enabled || ft.AutoIndexEnabled()) {
 		allTools = append(allTools, tools.NewWorkspaceSearchTool(c.cfg.WorkingDir()))
-	}
-
-	// Add semantic search when codebase indexing is enabled or auto-update is on.
-	vemb := c.cfg.Config().WorkspaceSearch.VectorEmbeddings
-	if vemb != nil && (vemb.Enabled || vemb.AutoIndex) {
-		allTools = append(allTools, tools.NewSemanticSearchTool(*c.cfg.Config(), c.cfg.WorkingDir()))
 	}
 
 	// Add the memory vault tools when the feature is on. Only the primary agent

@@ -8,7 +8,6 @@
       "glob",
       "grep",
       "workspace_search",
-      "semantic_search",
       "structural_search",
       "lsp_diagnostics",
       "lsp_references",

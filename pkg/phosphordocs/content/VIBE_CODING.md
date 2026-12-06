@@ -181,7 +181,7 @@ trust line for this setup:
   "$schema": "https://raw.githubusercontent.com/hackafterdark/phosphor/main/schema.json",
   "permissions": {
     "allowed_tools": [
-      "view", "ls", "glob", "grep", "workspace_search", "semantic_search",
+      "view", "ls", "glob", "grep", "workspace_search",
       "structural_search", "lsp_diagnostics", "lsp_references", "lsp_restart",
       "todos", "scan_secrets", "agent", "fetch", "download", "agentic_fetch",
       "sourcegraph", "web_fetch", "web_search", "tool_search",
@@ -205,7 +205,7 @@ trust line for this setup:
 
   | Group | Tools |
   |---|---|
-  | Read/inspect | `view`, `ls`, `glob`, `grep`, `workspace_search`, `semantic_search`, `structural_search`, `lsp_diagnostics`, `lsp_references`, `lsp_restart` |
+  | Read/inspect | `view`, `ls`, `glob`, `grep`, `workspace_search`, `structural_search`, `lsp_diagnostics`, `lsp_references`, `lsp_restart` |
   | Plan & audit | `todos`, `scan_secrets`, `phosphor_info`, `phosphor_logs`, `phosphor_docs` |
   | Subagents & memory | `agent`, `memory`, `memory_search`, `memory_read` |
   | Network & research | `fetch`, `download`, `agentic_fetch`, `sourcegraph`, `web_fetch`, `web_search`, `tool_search` |

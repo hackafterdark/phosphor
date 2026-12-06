@@ -34,12 +34,6 @@ func (c *coordinator) agentTool(ctx context.Context, gitTooling, ghTooling bool)
 		prompt.WithStructuralSearchAvailable(
 			StructuralSearchAvailable && slices.Contains(agentCfg.AllowedTools, tools.StructuralSearchToolName),
 		),
-		prompt.WithSemanticSearchAvailable(
-			slices.Contains(agentCfg.AllowedTools, tools.SemanticSearchToolName) &&
-				c.cfg.Config().WorkspaceSearch != nil &&
-				c.cfg.Config().WorkspaceSearch.VectorEmbeddings != nil &&
-				(c.cfg.Config().WorkspaceSearch.VectorEmbeddings.Enabled || c.cfg.Config().WorkspaceSearch.VectorEmbeddings.AutoIndex),
-		),
 		prompt.WithWorkspaceSearchAvailable(
 			slices.Contains(agentCfg.AllowedTools, tools.WorkspaceSearchToolName) &&
 				c.cfg.Config().WorkspaceSearch != nil &&

@@ -73,7 +73,6 @@ var searchTools = map[string]bool{
 	agenttools.LSToolName:               true,
 	agenttools.WorkspaceSearchToolName:  true,
 	agenttools.StructuralSearchToolName: true,
-	agenttools.SemanticSearchToolName:   true,
 	agenttools.SourcegraphToolName:      true,
 	agenttools.WebSearchToolName:        true,
 	agenttools.ReferencesToolName:       true,

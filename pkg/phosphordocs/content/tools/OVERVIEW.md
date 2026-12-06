@@ -68,12 +68,6 @@ can go stale.
 |------|-------------|
 | `workspace_search` | Full-text search over code symbols and document text using a local FTS5 index. Instant, zero API calls. |
 
-## Semantic Search
-
-| Tool | Description |
-|------|-------------|
-| `semantic_search` | Search the codebase index for chunks semantically similar to a natural language query. Returns matching file paths, content snippets, and distance scores. |
-
 ## Structural Search
 
 | Tool | Description |
@@ -114,7 +108,7 @@ can go stale.
 ## Quick Reference
 
 ```
-Total built-in tools: 37
+Total built-in tools: 36
 
 By category:
   File Operations:      9 tools (view, edit, write, append, multiedit, ls, glob, grep, view_node)
@@ -124,7 +118,6 @@ By category:
   Code Intelligence:    3 tools (lsp_diagnostics, lsp_references, lsp_restart)
   Workspace Search:     1 tool  (workspace_search)
   Structural Search:    1 tool  (structural_search)
-  Semantic Search:      1 tool  (semantic_search)
   Security:             1 tool  (scan_secrets)
   MCP:                  4 tools (mcp_*, tool_search, read_mcp_resource, list_mcp_resources)
   System:               4 tools (phosphor_info, phosphor_logs, phosphor_trace, reload_queries)
@@ -139,12 +132,10 @@ By category:
 
 - [Edit Tools](./edit_tools.md) — In-depth documentation for `edit`, `multiedit`, `write`, and `append`.
 - [Workspace Search](./WORKSPACE_SEARCH.md) — Usage, parameters, and tips for `workspace_search` (FTS5).
-- [Semantic Search](./SEMANTIC_SEARCH.md) — Usage, parameters, and tips for `semantic_search`.
 - [Structural Search](../structural_search/) — Templates, languages, and usage patterns for `structural_search`.
 - [Scan Secrets](./SCAN_SECRETS.md) — Usage, parameters, masking behavior, and ignore files for `scan_secrets`.
 - [Mediated git and gh tools](./GIT_GH_MEDIATION.md) — Host-mediated `git`/`gh` tools: repo pinning, approval tiers, push policy, PAT override, and secret hygiene.
 - [Tool Search](./TOOL_SEARCH.md) — Deferred MCP tool schemas and on-demand discovery via `tool_search`.
-- [Codebase Indexing](../embeddings/CODEBASE_INDEXING.md) — Configuration, exclusion files, and how indexing works.
 - [MCP Tools](../hooks/) — Information about MCP server integration and dynamically loaded tools.
 
 ## Design Principles

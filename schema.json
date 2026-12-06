@@ -1936,55 +1936,10 @@
       "additionalProperties": false,
       "type": "object"
     },
-    "VectorEmbeddingIndex": {
-      "properties": {
-        "enabled": {
-          "type": "boolean",
-          "description": "Enable vector embedding indexing",
-          "default": false
-        },
-        "auto_index": {
-          "type": "boolean",
-          "description": "Enable automatic index updates",
-          "default": false
-        },
-        "max_chunk_size": {
-          "type": "integer",
-          "description": "Maximum characters per chunk",
-          "default": 512
-        },
-        "chunk_overlap": {
-          "type": "integer",
-          "description": "Overlap in characters between chunks",
-          "default": 128
-        },
-        "excluded_paths": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array",
-          "description": "Patterns to exclude from indexing"
-        },
-        "embedding_dims": {
-          "type": "integer",
-          "description": "Embedding dimensionality",
-          "default": 384
-        }
-      },
-      "additionalProperties": false,
-      "type": "object",
-      "required": [
-        "enabled",
-        "auto_index"
-      ]
-    },
     "WorkspaceSearch": {
       "properties": {
         "fulltext": {
           "$ref": "#/$defs/FullTextIndex"
-        },
-        "vector_embeddings": {
-          "$ref": "#/$defs/VectorEmbeddingIndex"
         }
       },
       "additionalProperties": false,

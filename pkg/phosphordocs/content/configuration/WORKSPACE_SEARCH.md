@@ -1,6 +1,6 @@
 # Workspace Search
 
-Zero-API full-text (FTS5) indexing plus optional vector embeddings:
+Zero-API full-text (FTS5) indexing:
 
 ```json
 {
@@ -12,13 +12,6 @@ Zero-API full-text (FTS5) indexing plus optional vector embeddings:
       "exclude_patterns": ["node_modules/**", "dist/**"],
       "max_file_size": 1048576,
       "index_documents": true
-    },
-    "vector_embeddings": {
-      "enabled": false,
-      "auto_index": false,
-      "max_chunk_size": 512,
-      "chunk_overlap": 128,
-      "embedding_dims": 384
     }
   }
 }
@@ -35,22 +28,10 @@ Zero-API full-text (FTS5) indexing plus optional vector embeddings:
 | `max_file_size` | int | `1048576` | Max file size in bytes to index |
 | `index_documents` | bool | `true` | `true` also indexes non-code documents |
 
-## `vector_embeddings`
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `enabled` | bool | `false` | `true` enables vector search |
-| `auto_index` | bool | `false` | `true` re-indexes on file changes |
-| `max_chunk_size` | int | `512` | Chunk size (tokens) for embedding |
-| `chunk_overlap` | int | `128` | Overlap (tokens) between chunks |
-| `embedding_dims` | int | `384` | Embedding vector dimensions |
-
 ## Notes
 
-Full-text indexing is cheap and stays fresh automatically once enabled;
-vector indexing spends embedding-model calls, so it's off by default.
+Full-text indexing is cheap and stays fresh automatically once enabled.
 
 ## Related Docs
 
-- [CODEBASE_INDEXING.md](../CODEBASE_INDEXING.md) — Indexing architecture
 - [tools/WORKSPACE_SEARCH.md](../tools/WORKSPACE_SEARCH.md) — Search tool usage
