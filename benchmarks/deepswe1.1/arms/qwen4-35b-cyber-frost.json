@@ -40,6 +40,10 @@
       }
     }
   },
+  "logging": {
+    "enabled": true,
+    "level": "info"
+  },
   "security": {
     "egress_isolation": {
       "enabled": true,

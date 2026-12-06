@@ -84,8 +84,10 @@ class PhosphorAgent(BaseAgent):
         # workspace. ECR task images ship the toolchain but not the
         # language servers, so install them here — gated on the repo
         # markers so each trial only pays for what it needs.
-        mitm_ca = Path.home() / ".mitmproxy" / "mitmproxy-ca-cert.pem"
-        if mitm_ca.is_file():
+        # The mitmproxy CA is only needed when the trial actually routes
+        # through the anti-cheat egress proxy (see _mitmproxy_ca_active).
+        if self._mitmproxy_ca_active():
+            mitm_ca = Path.home() / ".mitmproxy" / "mitmproxy-ca-cert.pem"
             await environment.upload_file(mitm_ca, "/tmp/mitmproxy-ca-cert.pem")
             await environment.exec(
                 "mkdir -p /usr/local/share/ca-certificates /etc/ssl/certs"
@@ -151,17 +153,36 @@ class PhosphorAgent(BaseAgent):
         except Exception as exc:
             self._lsp_status = (-1, f"lsp setup skipped: {exc}")
 
+    def _mitmproxy_ca_active(self) -> bool:
+        """True when the mitmproxy CA is both present on the host AND the
+        trial actually routes through the anti-cheat egress proxy.
+
+        run.sh signals "proxy in use" by forwarding the host's
+        HTTPS_PROXY / HTTP_PROXY into the container. When no proxy is
+        forwarded (e.g. an arm using Phosphor's built-in egress isolation),
+        the CA is never uploaded, so every CA-trust variable that points at
+        /tmp/mitmproxy-ca-cert.pem must stay unset too — otherwise tools
+        inside the container chase a bundle that was never installed.
+        """
+        proxy_forwarded = any(
+            os.environ.get(var) or os.environ.get(var.lower())
+            for var in ("HTTPS_PROXY", "HTTP_PROXY")
+        )
+        return proxy_forwarded and (
+            Path.home() / ".mitmproxy" / "mitmproxy-ca-cert.pem"
+        ).is_file()
+
     def _proxy_ca_env(self) -> dict[str, str]:
         """CA-trust and proxy variables for in-container egress.
 
-        The CA half activates only when the host mitmproxy CA exists
-        (anti-cheat proxy in use). The proxy half mirrors the host's
+        The CA half activates only when the mitmproxy CA is actually in use
+        (see _mitmproxy_ca_active). The proxy half mirrors the host's
         HTTPS_PROXY / HTTP_PROXY / NO_PROXY into the container; a
         host-side loopback address is retargeted at the Docker host
         gateway because container loopback is not the host loopback.
         """
         env: dict[str, str] = {}
-        if (Path.home() / ".mitmproxy" / "mitmproxy-ca-cert.pem").is_file():
+        if self._mitmproxy_ca_active():
             env.update(
                 {
                     "SSL_CERT_FILE": "/etc/ssl/certs/ca-certificates.crt",
@@ -198,7 +219,7 @@ class PhosphorAgent(BaseAgent):
             env["PHOSPHOR_CACHE_DIR"] = "/tmp/phosphor-cache"
         env["PHOSPHOR_DISABLE_PROVIDER_AUTO_UPDATE"] = "1"
         env.update(self._proxy_ca_env())
-        if (Path.home() / ".mitmproxy" / "mitmproxy-ca-cert.pem").is_file():
+        if self._mitmproxy_ca_active():
             env["GIT_SSL_CAINFO"] = "/tmp/mitmproxy-ca-cert.pem"
         # Pier forwards anything passed via --ae into extra_env; copy the
         # provider credentials the arm config expects (e.g. OLLAMA_API_KEY).
@@ -243,6 +264,16 @@ class PhosphorAgent(BaseAgent):
             " && (git commit -m 'phosphor agent changes' || true)"
             " && git log --oneline -1",
             timeout_sec=120,
+        )
+
+        # Phosphor's own slog file (egress broker policy, denied-request
+        # warnings) lives in the workspace .phosphor dir and is lost when the
+        # container is torn down; copy it into the collected artifacts dir.
+        await environment.exec(
+            "mkdir -p /logs/artifacts"
+            f" && cp {_REPO_DIR}/.phosphor/logs/phosphor.log"
+            " /logs/artifacts/phosphor.log 2>/dev/null || true",
+            timeout_sec=30,
         )
 
         await self._record_token_usage(environment, context, env)
