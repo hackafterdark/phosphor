@@ -1870,23 +1870,51 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 	// a plain "stop" finish is the signature of the inference engine sampling
 	// the real ChatML end-of-turn token instead of the model choosing to end
 	// its turn (see pkg/security/externalcontent/tokens.go and the
-	// <content_safety> system prompt rule). There is no text to fix after the
-	// fact: the rest of the generation was never produced, so the only
-	// recovery is asking the model to continue.
+	// <content_safety> system prompt rule).
+	//
+	// A trailing end-of-turn marker on otherwise complete output is not a
+	// cutoff, though: some local engines (vLLM's Rust frontend among them)
+	// deliver the model's own end-of-turn boundary as content instead of
+	// consuming it, so a normal completion arrives with the marker glued to
+	// its tail. resolveForcedStopRecovery strips those trailing markers from
+	// the message the UI renders and the store replays, and treats the turn as
+	// normally complete — queueing a continuation here would loop, because the
+	// model emits the same boundary on every retry. Genuine mid-generation
+	// cutoffs (empty content, unclosed code block) still recover by asking the
+	// model to continue; there is no text to fix after the fact, because the
+	// rest of the generation was never produced.
 	if err == nil && sawRawControlToken && currentAssistant != nil &&
 		currentAssistant.FinishReason() == message.FinishReasonEndTurn {
-		if forcedStopContinuationsUsed < defaultMaxForcedStopContinuations {
-			slog.Warn("Step ended on a raw ChatML control token mid-generation, queueing an automatic continuation",
-				"session_id", call.SessionID, "attempt", forcedStopContinuationsUsed+1, "max", defaultMaxForcedStopContinuations)
-			if !call.IsStateless {
-				a.queueNote(call.SessionID, "Your previous response was cut off mid-generation because the inference engine treated a control token you produced as its end-of-turn signal. Continue exactly where you left off - do not repeat or restate anything you already said, and do not re-explain or re-derive your approach from scratch. Do not attempt to reconstruct, spell out, or discuss the raw token that caused this, even to explain what happened; refer to it only by its bracket form if you must mention it at all.")
+		continueTurn, contentChanged := resolveForcedStopRecovery(currentAssistant)
+		if contentChanged {
+			slog.Info("Stripped trailing end-of-turn marker from assistant response; treating the turn as a normal completion",
+				"session_id", call.SessionID,
+				"cleaned_len", len(currentAssistant.Content().Text),
+			)
+			// The cleaned content must reach both the rendered transcript and
+			// the stored history, or the marker is replayed to the model on the
+			// next turn and the loop restarts.
+			wctx, cancelWrite := durableWriteCtx(ctx)
+			if updateErr := a.messages.Update(wctx, *currentAssistant); updateErr != nil {
+				cancelWrite()
+				return nil, updateErr
 			}
-			// Re-run with the nudge riding its system block, and with the spent
-			// budget visible to the nested call so the cap holds for the turn.
-			return a.Run(withForcedStopContinuations(ctx, forcedStopContinuationsUsed+1), call)
+			cancelWrite()
 		}
-		slog.Warn("Forced-stop continuation budget exhausted, completing the turn as cut off",
-			"used", forcedStopContinuationsUsed, "max", defaultMaxForcedStopContinuations)
+		if continueTurn {
+			if forcedStopContinuationsUsed < defaultMaxForcedStopContinuations {
+				slog.Warn("Step ended on a raw ChatML control token mid-generation, queueing an automatic continuation",
+					"session_id", call.SessionID, "attempt", forcedStopContinuationsUsed+1, "max", defaultMaxForcedStopContinuations)
+				if !call.IsStateless {
+					a.queueNote(call.SessionID, "Your previous response was cut off mid-generation because the inference engine treated a control token you produced as its end-of-turn signal. Continue exactly where you left off - do not repeat or restate anything you already said, and do not re-explain or re-derive your approach from scratch. Do not attempt to reconstruct, spell out, or discuss the raw token that caused this, even to explain what happened; refer to it only by its bracket form if you must mention it at all.")
+				}
+				// Re-run with the nudge riding its system block, and with the spent
+				// budget visible to the nested call so the cap holds for the turn.
+				return a.Run(withForcedStopContinuations(ctx, forcedStopContinuationsUsed+1), call)
+			}
+			slog.Warn("Forced-stop continuation budget exhausted, completing the turn as cut off",
+				"used", forcedStopContinuationsUsed, "max", defaultMaxForcedStopContinuations)
+		}
 	}
 
 	// After Stream returns, check whether the step that ended the run ran out
@@ -2538,7 +2566,7 @@ func (a *sessionAgent) createUserMessage(ctx context.Context, call SessionAgentC
 	// Defang ChatML control tokens before storing. The model echoes back
 	// whatever it reads in the user turn; storing the defanged form makes it
 	// far more likely to reproduce the defanged form in its response, which
-	// prevents vLLM from stopping mid-response on tokens like <|im_end|>.
+	// prevents vLLM from stopping mid-response on tokens like [im_end].
 	prompt = defangUserPrompt(prompt)
 	parts := []message.ContentPart{message.TextContent{Text: prompt}}
 	var attachmentParts []message.ContentPart
@@ -2870,6 +2898,50 @@ var unrecognizedToolCallPattern = regexp.MustCompile(`(?s)^\s*<tool_call>\s*<fun
 // answer.
 func looksLikeUnrecognizedToolCall(text string) bool {
 	return unrecognizedToolCallPattern.MatchString(text)
+}
+
+// hasUnclosedFence reports whether text contains a fenced code block that was
+// never closed, the signature of output truncated mid-block. It counts
+// triple-backtick fence markers; an odd count means the last fence opened but
+// never closed.
+func hasUnclosedFence(text string) bool {
+	return strings.Count(text, "```")%2 == 1
+}
+
+// looksLikeMidGenerationCutoff reports whether an assistant message shows
+// genuine signs of being truncated mid-generation, as opposed to a complete
+// response that merely leaked a trailing end-of-turn marker: empty content
+// that a control token cut off before any answer started, or an unclosed
+// fenced code block. Truncated tool-call arguments are covered separately by
+// the sawTruncatedToolCallInput check in Run.
+func looksLikeMidGenerationCutoff(msg *message.Message) bool {
+	if strings.TrimSpace(msg.Content().Text) == "" && len(msg.ToolCalls()) == 0 {
+		return true
+	}
+	return hasUnclosedFence(msg.Content().Text)
+}
+
+// resolveForcedStopRecovery decides what the post-Stream forced-stop check
+// should do with an assistant message whose final step sampled a raw control
+// token and ended on a plain stop. It returns whether the turn should be
+// recovered by asking the model to continue, and whether the message's text
+// content was rewritten (trailing end-of-turn markers stripped) and therefore
+// needs re-persisting.
+//
+// A trailing end-of-turn marker on otherwise complete output is a normal
+// completion, not a cutoff: some local engines (vLLM's Rust frontend among
+// them) deliver the model's own end-of-turn boundary as content instead of
+// consuming it. Stripping those markers and treating the turn as complete
+// breaks the retry loop they otherwise cause, because the model emits the
+// same boundary on every continuation. Genuine mid-generation cutoffs still
+// recover by asking the model to continue.
+func resolveForcedStopRecovery(msg *message.Message) (continueTurn, contentChanged bool) {
+	cutoff := looksLikeMidGenerationCutoff(msg)
+	if cleaned, stripped := tools.StripTrailingEOTMarkers(msg.Content().Text); stripped && !cutoff {
+		msg.SetContent(cleaned)
+		return false, true
+	}
+	return cutoff, false
 }
 
 // isEmptyDeadEndTurn reports whether an assistant turn produced nothing

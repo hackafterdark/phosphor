@@ -2,6 +2,7 @@ package tools
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -169,4 +170,74 @@ func isTerminalControl(r rune) bool {
 		return true
 	}
 	return false
+}
+
+// angleOpen returns the single-byte angle-bracket introducer, used by model
+// families whose control tokens carry no pipe introducer (Gemma's
+// end-of-turn marker among them).
+func angleOpen() string { return string([]rune{0x3c}) }
+
+// angleClose returns the single-byte angle-bracket terminator.
+func angleClose() string { return string([]rune{0x3e}) }
+
+// bracketNotation wraps a control-token name in the square-bracket notation
+// [DefangSpecialTokens] rewrites known tokens into.
+func bracketNotation(name string) string { return "[" + name + "]" }
+
+// eotMarkerNames are the end-of-turn marker names shared across the major
+// open-weights model families: ChatML/Qwen (im_end, im_start), Llama 3
+// (eot_id), Gemma (end_of_turn), and the GPT-family sequence terminator
+// (endoftext).
+var eotMarkerNames = []string{"im_end", "im_start", "eot_id", "end_of_turn", "endoftext"}
+
+// eotMarkers is the canonical list of known end-of-turn markers in every
+// textual form an inference engine can leak into a response: the raw
+// angle-pipe form, the square-bracket notation [DefangSpecialTokens] produces,
+// and for Gemma the bare angle-bracket form. Built once at init from split
+// parts so no raw delimiter appears as source text (see the note at the top
+// of this file).
+var eotMarkers = buildEOTMarkers()
+
+func buildEOTMarkers() []string {
+	var markers []string
+	for _, name := range eotMarkerNames {
+		markers = append(markers,
+			chatMLToken(name),
+			bracketNotation(name),
+		)
+	}
+	// Gemma's end-of-turn marker uses bare angle brackets with no pipe
+	// introducer, so it needs its own entry beyond the ChatML-family forms.
+	markers = append(markers, angleOpen()+"end_of_turn"+angleClose())
+	return markers
+}
+
+// StripTrailingEOTMarkers removes known end-of-turn markers from the trailing
+// end of s, repeatedly and tolerating whitespace between markers and at the
+// very end, and reports whether anything was removed. It is the counterpart
+// to [DefangSpecialTokens] for the completion-detection case: an inference
+// engine that fails to consume the model's own end-of-turn boundary delivers
+// it as content glued to the tail of an otherwise complete response, and
+// those trailing markers must not be mistaken for a mid-generation cutoff.
+//
+// Only the trailing end is touched: the same marker appearing mid-prose or
+// inside a code block is legitimate text and is preserved byte-for-byte.
+// Idempotent.
+func StripTrailingEOTMarkers(s string) (string, bool) {
+	changed := false
+	for {
+		trimmed := strings.TrimRightFunc(s, unicode.IsSpace)
+		var match string
+		for _, marker := range eotMarkers {
+			if strings.HasSuffix(trimmed, marker) {
+				match = marker
+				break
+			}
+		}
+		if match == "" {
+			return s, changed
+		}
+		s = trimmed[:len(trimmed)-len(match)]
+		changed = true
+	}
 }
