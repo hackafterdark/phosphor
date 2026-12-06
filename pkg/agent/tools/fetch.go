@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -144,6 +145,7 @@ func NewFetchTool(permissions permission.Service, workingDir string, cfg *config
 				// the session's whole progress over one denied redirect,
 				// and the retry-loop guard already catches any agent that
 				// insists on hammering a blocked host.
+				slog.Debug("Fetch request failed", "url", params.URL, "error", err)
 				if errors.Is(err, ErrHostBlocked) {
 					return fantasy.NewTextErrorResponse(
 						"Failed to fetch URL: " + err.Error(),

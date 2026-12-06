@@ -1,6 +1,7 @@
 package egress
 
 import (
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
@@ -66,6 +67,14 @@ func Start(policy Policy, routeSubprocesses bool) error {
 	broker.policy = policy
 	broker.route = routeSubprocesses
 	broker.active = true
+	slog.Info("Egress broker armed",
+		"https_only", policy.HTTPSOnly,
+		"allowed_hosts", len(policy.AllowedHosts),
+		"denied_hosts", len(policy.DeniedHosts),
+		"default_policy", policy.DefaultPolicy,
+		"deny_private_ips", policy.DenyPrivateIPs,
+		"route_subprocesses", routeSubprocesses,
+	)
 	return nil
 }
 

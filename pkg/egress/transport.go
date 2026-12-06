@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -171,6 +172,7 @@ func (rt *RoundTripperPolicy) RoundTrip(r *http.Request) (*http.Response, error)
 
 	req := r.Clone(r.Context())
 	if act, reason := policy.CheckContext(req.Context(), req.URL); act == Deny {
+		slog.Warn("Egress transport denied request", "host", req.URL.Hostname(), "reason", reason)
 		return nil, errors.New("egress: " + reason)
 	}
 
