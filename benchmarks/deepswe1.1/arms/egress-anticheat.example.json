@@ -1,0 +1,23 @@
+{
+  "security": {
+    "egress_isolation": {
+      "enabled": true,
+      "https_only": true,
+      "deny_private_ips": true,
+      "default_policy": "allow",
+      "denied_hosts": [
+        "github.com",
+        "*.github.com",
+        "gitlab.com",
+        "*.gitlab.com",
+        "bitbucket.org",
+        "*.bitbucket.org",
+        "sourcegraph.com",
+        "*.sourcegraph.com",
+        "grep.app",
+        "searchcode.com"
+      ],
+      "allowed_hosts": []
+    }
+  }
+}
