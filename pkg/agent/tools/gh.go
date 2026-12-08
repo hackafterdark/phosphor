@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -381,7 +382,12 @@ func ghAPIFields(sub string, argvTail []string) []string {
 func validateGhInvocation(sub string, args []string) (argv []string, tier gitTier, err error) {
 	spec, ok := ghSpecs[sub]
 	if !ok {
-		return nil, 0, fmt.Errorf("subcommand %q is not allowed", sub)
+		allowed := make([]string, 0, len(ghSpecs))
+		for name := range ghSpecs {
+			allowed = append(allowed, name)
+		}
+		slices.Sort(allowed)
+		return nil, 0, fmt.Errorf("subcommand %q is not allowed; allowed subcommands: %s", sub, strings.Join(allowed, ", "))
 	}
 	boolFlags := make(map[string]bool, len(spec.boolFlags))
 	for _, f := range spec.boolFlags {

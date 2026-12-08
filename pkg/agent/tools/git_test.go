@@ -65,6 +65,11 @@ func TestValidateGitInvocation_UnknownSubcommand(t *testing.T) {
 	t.Parallel()
 	_, _, err := validateGitInvocation("filter-branch", nil, t.TempDir())
 	require.Error(t, err)
+	// The denial must list the allowed subcommands so the model can
+	// self-correct in one retry instead of guessing.
+	require.Contains(t, err.Error(), "allowed subcommands:")
+	require.Contains(t, err.Error(), "status")
+	require.Contains(t, err.Error(), "push")
 	_, _, err = validateGitInvocation("config", nil, t.TempDir())
 	require.Error(t, err)
 	_, _, err = validateGitInvocation("credential", nil, t.TempDir())
@@ -145,7 +150,11 @@ func TestValidateGitRemoteArg_PlainRefsOnly(t *testing.T) {
 	t.Parallel()
 	for _, s := range []string{"@{u}", "HEAD@{0}", "topic@{0}", "feature..base",
 		"main^", "main^2", "topic*", "top?ic", "ma[n]in", "feature^{}"} {
-		require.Error(t, validateGitRemoteArg(s), "%q must be rejected", s)
+		err := validateGitRemoteArg(s)
+		require.Error(t, err, "%q must be rejected", s)
+		// The denial must show a concrete plain-ref example so the
+		// model can self-correct without re-reading the tool docs.
+		require.Contains(t, err.Error(), "main", "%q error must include an example", s)
 	}
 	for _, s := range []string{"origin", "feature", "HEAD", "refs/heads/feature",
 		"feature:topic", "HEAD:topic", "v1.2.3"} {
@@ -198,6 +207,9 @@ func TestValidateGitInvocation_LocalTiers(t *testing.T) {
 		tier gitTier
 	}{
 		{"add", []string{"file.txt"}, gitTierLocal},
+		{"rm", []string{"file.txt"}, gitTierLocal},
+		{"rm", []string{"--cached", "file.txt"}, gitTierLocal},
+		{"rm", []string{"-r", "dir/"}, gitTierLocal},
 		{"commit", []string{"-m", "msg"}, gitTierLocal},
 		{"branch", []string{"new-topic"}, gitTierLocal},
 		{"branch", []string{"-c", "copy", "existing"}, gitTierLocal},

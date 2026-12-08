@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -156,6 +157,11 @@ var gitSpecs = map[string]gitSpec{
 		kind:      gitArgPath,
 		tier:      gitTierLocal,
 	},
+	"rm": {
+		boolFlags: []string{"--cached", "-r", "--recursive", "-q", "--quiet", "-f", "--force"},
+		kind:      gitArgPath,
+		tier:      gitTierLocal,
+	},
 	"commit": {
 		boolFlags:  []string{"-a"},
 		valueFlags: []string{"-m", "--message"},
@@ -281,7 +287,12 @@ func dropRepeatedSubcommand(sub string, args []string) []string {
 func validateGitInvocation(sub string, args []string, workingDir string) (argv []string, tier gitTier, err error) {
 	spec, ok := gitSpecs[sub]
 	if !ok {
-		return nil, 0, fmt.Errorf("subcommand %q is not allowed", sub)
+		allowed := make([]string, 0, len(gitSpecs))
+		for name := range gitSpecs {
+			allowed = append(allowed, name)
+		}
+		slices.Sort(allowed)
+		return nil, 0, fmt.Errorf("subcommand %q is not allowed; allowed subcommands: %s", sub, strings.Join(allowed, ", "))
 	}
 
 	switch spec.kind {
@@ -465,7 +476,7 @@ func validateGitRemoteArg(s string) error {
 	// plain refs. `git push` never uses these forms legitimately.
 	for _, tok := range []string{"@{", "..", "^", "*", "?", "["} {
 		if strings.Contains(s, tok) {
-			return fmt.Errorf("rev expression %q is not allowed in remote position; use a plain branch name or src:dst refspec", s)
+			return fmt.Errorf("rev expression %q is not allowed in remote position; use a plain branch name (e.g. \"main\") or a src:dst refspec (e.g. \"feature:topic\")", s)
 		}
 	}
 	return nil
