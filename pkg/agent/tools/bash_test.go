@@ -96,9 +96,10 @@ func TestBashTool_CustomAutoBackgroundThreshold(t *testing.T) {
 
 type recordingPermissionService struct {
 	*pubsub.Broker[permission.PermissionRequest]
-	requestCount int
-	bypassCount  int
-	allow        bool
+	requestCount   int
+	bypassCount    int
+	allow          bool
+	nonInteractive bool
 }
 
 func (m *recordingPermissionService) Request(ctx context.Context, req permission.CreatePermissionRequest) (bool, error) {
@@ -127,9 +128,13 @@ func (m *recordingPermissionService) SkipRequests() bool {
 	return false
 }
 
-func (m *recordingPermissionService) SetNonInteractive(nonInteractive bool) {}
+func (m *recordingPermissionService) SetNonInteractive(nonInteractive bool) {
+	m.nonInteractive = nonInteractive
+}
 
-func (m *recordingPermissionService) IsNonInteractive() bool { return false }
+func (m *recordingPermissionService) IsNonInteractive() bool {
+	return m.nonInteractive
+}
 
 func (m *recordingPermissionService) SubscribeNotifications(ctx context.Context) <-chan pubsub.Event[permission.PermissionNotification] {
 	return make(<-chan pubsub.Event[permission.PermissionNotification])

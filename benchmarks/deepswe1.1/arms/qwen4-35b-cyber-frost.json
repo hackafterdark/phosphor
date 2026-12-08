@@ -54,6 +54,8 @@
       "denied_hosts": [
         "api.github.com",
         "gist.github.com",
+        "githubusercontent.com",
+        "*.githubusercontent.com",
         "gitlab.com",
         "*.gitlab.com",
         "bitbucket.org",

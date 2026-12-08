@@ -255,6 +255,27 @@ func (p *Proxy) handleForward(w http.ResponseWriter, r *http.Request) {
 		body = b
 	}
 
+	// When default-allow is active (no allowlist), refuse to resolve sealed tokens
+	// for any destination — the whole point of sealing is that a credential may only
+	// be unsealed toward an operator-named host. Without an allowlist, we cannot tell
+	// which hosts were explicitly named, so we refuse resolution entirely.
+	if len(p.policy.AllowedHosts) == 0 && p.policy.DefaultPolicy == "allow" {
+		if p.store.HasToken(string(body)) {
+			slog.Debug("Egress proxy refused sealed token in default-allow mode", "url", r.URL.String())
+			http.Error(w, ErrUnresolvedSentinel.Error(), http.StatusFailedDependency)
+			return
+		}
+		for _, values := range r.Header {
+			for _, value := range values {
+				if p.store.HasToken(value) {
+					slog.Debug("Egress proxy refused sealed token in default-allow mode", "url", r.URL.String())
+					http.Error(w, ErrUnresolvedSentinel.Error(), http.StatusFailedDependency)
+					return
+				}
+			}
+		}
+	}
+
 	outBody, _, bodyUnresolved := RestoreString(string(body), p.store)
 	outHeader, hdrUnresolved := p.resolveHeader(r.Header)
 	if bodyUnresolved+hdrUnresolved > 0 {

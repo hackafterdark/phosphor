@@ -176,6 +176,28 @@ func (rt *RoundTripperPolicy) RoundTrip(r *http.Request) (*http.Response, error)
 		return nil, errors.New("egress: " + reason)
 	}
 
+	// When default-allow is active (no allowlist), refuse to resolve sealed tokens
+	// for any destination — the whole point of sealing is that a credential may only
+	// be unsealed toward an operator-named host. Without an allowlist, we cannot tell
+	// which hosts were explicitly named, so we refuse resolution entirely.
+	if len(policy.AllowedHosts) == 0 && policy.DefaultPolicy == "allow" {
+		// Check if the request carries any sealed tokens.
+		body, _, err := snapshotRequestBody(req, policy.MaxBody())
+		if err != nil {
+			return nil, err
+		}
+		if rt.store.HasToken(string(body)) {
+			return nil, ErrUnresolvedSentinel
+		}
+		for _, values := range req.Header {
+			for _, value := range values {
+				if rt.store.HasToken(value) {
+					return nil, ErrUnresolvedSentinel
+				}
+			}
+		}
+	}
+
 	body, hadBody, err := snapshotRequestBody(req, policy.MaxBody())
 	if err != nil {
 		return nil, err

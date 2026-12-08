@@ -572,11 +572,18 @@ func NewBashTool(permissions permission.Service, workingDir string, bashCfg conf
 				if !p {
 					span.SetAttributes(attribute.Bool("phosphor.security.raw_git_gh_denied", true))
 					slog.Warn("Raw git/gh shell command denied", "reason", gateReason, "command", params.Command)
-					// Tool-routing guidance, not a security denial: steer the model
-					// to the mediated tool without halting the turn (StopTurn=false),
-					// so a headless run recovers instead of ending on the first raw
-					// git/gh call. The loop guard still bounds repeated retries.
-					return fantasy.NewTextErrorResponse(rawGitGhSteerMessage(gateReason)), nil
+					// Distinguish non-interactive routing refusals from explicit
+					// interactive user denials. Non-interactive (headless/YOLO) gets
+					// steering guidance without halting the turn; interactive user
+					// denials halt the turn so the user's intent is respected.
+					if permissions.IsNonInteractive() {
+						// Tool-routing guidance, not a security denial: steer the model
+						// to the mediated tool without halting the turn (StopTurn=false),
+						// so a headless run recovers instead of ending on the first raw
+						// git/gh call. The loop guard still bounds repeated retries.
+						return fantasy.NewTextErrorResponse(rawGitGhSteerMessage(gateReason)), nil
+					}
+					return NewPermissionDeniedResponse(), nil
 				}
 			} else if !isSafeReadOnly {
 				p, err := permissions.Request(

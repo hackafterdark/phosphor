@@ -89,6 +89,9 @@ func newBashToolWithToolingPerms(workingDir string, allow bool, gitTooling, ghTo
 		Broker: pubsub.NewBroker[permission.PermissionRequest](),
 		allow:  allow,
 	}
+	// Mark as non-interactive (headless) so steering guidance is returned
+	// instead of a turn-halting permission denial.
+	perms.SetNonInteractive(true)
 	attribution := &config.Attribution{TrailerStyle: config.TrailerStyleNone}
 	return NewBashTool(perms, workingDir, config.ToolBash{}, attribution, "test-model", nil, gitTooling, ghTooling, 0), perms
 }

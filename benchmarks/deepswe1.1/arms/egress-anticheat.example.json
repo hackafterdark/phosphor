@@ -8,6 +8,8 @@
       "denied_hosts": [
         "github.com",
         "*.github.com",
+        "githubusercontent.com",
+        "*.githubusercontent.com",
         "gitlab.com",
         "*.gitlab.com",
         "bitbucket.org",
