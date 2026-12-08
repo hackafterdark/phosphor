@@ -88,6 +88,8 @@ benchmarks/swebench/arms/ollama-deepseek-v41-flash.json
 benchmarks/swebench/arms/local.json
 benchmarks/deepswe1.1/arms/deepseek-v41-flash.json
 benchmarks/deepswe1.1/arms/inkling-2-mini.json
+benchmarks/deepswe1.1/arms/qwen4-35b-cyber-frost.json
+benchmarks/deepswe1.1/arms/qwen4-spark-blackwellboy.json
 benchmarks/deepswe1.1/run-inkling-mini.sh
 /benchmarks/swebench-pro/arms/*.json
 !/benchmarks/swebench-pro/arms/*.example.json

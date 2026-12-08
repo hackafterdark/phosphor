@@ -3,7 +3,7 @@
     "cyber-frost-qwen4": {
       "name": "Cyber Frost Qwen4 (vLLM)",
       "type": "openai-compat",
-      "base_url": "http://100.70.13.36:8000/v1",
+      "base_url": "http://localhost:8000/v1",
       "api_key": "EMPTY",
       "discover_models": false,
       "models": [
