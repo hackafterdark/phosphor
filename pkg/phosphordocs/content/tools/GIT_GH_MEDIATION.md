@@ -96,9 +96,9 @@ the escalated fallback for 'git clone' and 'gh api'.
 
 | Tier | Behavior | Examples |
 |------|----------|----------|
-| Read-only | No prompt | `git status`, `git log`, `git branch --list`, `gh pr view`, `gh issue view`, `gh run list`, `gh run view --log-failed`, `gh workflow view`, `gh pr checks` |
-| Local | Normal permission policy; auto-approved in YOLO | `git add`, `git commit`, `git branch <name>`, `git branch -c <old> <new>`, `git branch -d <name>`, `git tag -d <name>`, `git switch -c <name>`, `gh pr create`, `gh pr comment` |
-| Gated | Explicit approval always (YOLO, allowlists, and hook pre-approvals cannot grant); denied in headless runs | `git push` to the default branch, pushes touching `.github/workflows/`, `git pull`, `git merge`, `git rebase`, `git reset --hard`, `git clean`, `git switch <branch>`, `git branch -m <old> <new>`, `gh pr checkout` |
+| Read-only | No prompt | `git status`, `git log`, `git branch --list`, `gh pr view`, `gh issue view`, `gh run list`, `gh run view --log-failed`, `gh workflow view`, `gh pr checks`, `gh release view` |
+| Local | Normal permission policy; auto-approved in YOLO | `git add`, `git rm`, `git commit`, `git branch <name>`, `git branch -c <old> <new>`, `git branch -d <name>`, `git tag -d <name>`, `git switch -c <name>`, `gh pr create`, `gh pr comment`, `gh release create`, `gh release edit` |
+| Gated | Explicit approval always (YOLO, allowlists, and hook pre-approvals cannot grant); denied in headless runs | `git push` to the default branch, pushes touching `.github/workflows/`, `git pull`, `git merge`, `git rebase`, `git reset --hard`, `git clean`, `git switch <branch>`, `git branch -m <old> <new>`, `gh pr checkout`, `gh release delete` |
 
 Branch and tag sub-actions are validated explicitly: the force variants
 (`-D`, `-M`, `-C`) and signed/force tag flags are rejected outright — an
