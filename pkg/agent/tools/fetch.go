@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -144,6 +146,9 @@ func NewFetchTool(permissions permission.Service, workingDir string, cfg *config
 				// the session's whole progress over one denied redirect,
 				// and the retry-loop guard already catches any agent that
 				// insists on hammering a blocked host.
+				// Sanitize the URL before logging to avoid leaking passwords.
+				sanitizedURL := sanitizeURLForLog(params.URL)
+				slog.Debug("Fetch request failed", "url", sanitizedURL, "error", err)
 				if errors.Is(err, ErrHostBlocked) {
 					return fantasy.NewTextErrorResponse(
 						"Failed to fetch URL: " + err.Error(),
@@ -240,4 +245,19 @@ func convertHTMLToMarkdown(html string) (string, error) {
 	}
 
 	return markdown, nil
+}
+
+// sanitizeURLForLog removes userinfo (username:password) from a URL before logging.
+func sanitizeURLForLog(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		// If parsing fails, return the raw URL as-is (it's already being logged).
+		return rawURL
+	}
+	if u.User != nil {
+		// Remove the userinfo component.
+		u.User = nil
+		return u.String()
+	}
+	return rawURL
 }

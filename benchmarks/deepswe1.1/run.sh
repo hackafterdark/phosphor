@@ -22,6 +22,11 @@ VENV="${PIER_VENV:-$REPO_ROOT/.tmp/pier}"
 TASKS_DIR="${DEEPSWE_TASKS_DIR:-$BENCH_DIR/tasks-open}"
 BINARY="${DEEPSWE_BINARY:-$REPO_ROOT/.tmp/phosphor-cgo-231}"
 CONFIG="${DEEPSWE_CONFIG:-$BENCH_DIR/arms/deepseek-v41-flash.json}"
+# Resolve relative arm paths against the bench dir, matching the default.
+case "$CONFIG" in
+    /*) ;;
+    *) CONFIG="$BENCH_DIR/$CONFIG" ;;
+esac
 # Default concurrency is 2: each trial holds its own multi-GB environment
 # image on disk, and higher counts were disk-limited on past sweeps.
 CONCURRENT="${DEEPSWE_CONCURRENT:-2}"

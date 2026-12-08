@@ -89,19 +89,23 @@ func newBashToolWithToolingPerms(workingDir string, allow bool, gitTooling, ghTo
 		Broker: pubsub.NewBroker[permission.PermissionRequest](),
 		allow:  allow,
 	}
+	// Mark as non-interactive (headless) so steering guidance is returned
+	// instead of a turn-halting permission denial.
+	perms.SetNonInteractive(true)
 	attribution := &config.Attribution{TrailerStyle: config.TrailerStyleNone}
-	return NewBashTool(perms, workingDir, config.ToolBash{}, attribution, "test-model", nil, gitTooling, ghTooling), perms
+	return NewBashTool(perms, workingDir, config.ToolBash{}, attribution, "test-model", nil, gitTooling, ghTooling, 0), perms
 }
 
 // TestBashTool_RawGitGhTiering pins the tool-aware tiering: raw
-// repo-mutating git/gh invocations hit BypassShortcuts (denied when
-// the grant is refused, i.e. headless/YOLO), while read-only
+// repo-mutating git/gh invocations hit BypassShortcuts and, when the grant
+// is refused (headless/YOLO), are steered back to the mediated tool with a
+// non-fatal response (StopTurn=false) so the turn can recover; read-only
 // subcommands stay unblocked.
 func TestBashTool_RawGitGhTiering(t *testing.T) {
 	workingDir := t.TempDir()
 	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
 
-	t.Run("raw git commit hits BypassShortcuts and is denied headless", func(t *testing.T) {
+	t.Run("raw git commit is steered to the mediated tool without halting", func(t *testing.T) {
 		tool, perms := newBashToolWithToolingPerms(workingDir, false, true, false)
 		resp := runBashTool(t, tool, ctx, BashParams{
 			Description: "commit",
@@ -109,27 +113,46 @@ func TestBashTool_RawGitGhTiering(t *testing.T) {
 		})
 		require.Equal(t, 1, perms.bypassCount, "raw git commit must route through BypassShortcuts")
 		require.Equal(t, 0, perms.requestCount, "gated commands skip the ordinary Request")
-		require.Contains(t, resp.Content, "denied")
+		require.True(t, resp.IsError)
+		require.False(t, resp.StopTurn, "tool-routing guidance must not halt the turn")
+		require.Contains(t, resp.Content, "`git` tool")
 	})
 
-	t.Run("raw git push hits BypassShortcuts", func(t *testing.T) {
+	t.Run("raw git checkout -b is steered to the mediated git tool", func(t *testing.T) {
+		tool, perms := newBashToolWithToolingPerms(workingDir, false, true, false)
+		resp := runBashTool(t, tool, ctx, BashParams{
+			Description: "checkout",
+			Command:     "git checkout -b feature/stepped-slices",
+		})
+		require.Equal(t, 1, perms.bypassCount)
+		require.False(t, resp.StopTurn, "tool-routing guidance must not halt the turn")
+		require.True(t, resp.IsError)
+		require.Contains(t, resp.Content, "`git` tool")
+		require.Contains(t, resp.Content, "checkout")
+	})
+
+	t.Run("raw git push is steered to the mediated tool", func(t *testing.T) {
 		tool, perms := newBashToolWithToolingPerms(workingDir, false, true, false)
 		resp := runBashTool(t, tool, ctx, BashParams{
 			Description: "push",
 			Command:     "git push origin main",
 		})
 		require.Equal(t, 1, perms.bypassCount)
-		require.Contains(t, resp.Content, "denied")
+		require.False(t, resp.StopTurn)
+		require.True(t, resp.IsError)
+		require.Contains(t, resp.Content, "`git` tool")
 	})
 
-	t.Run("raw gh write hits BypassShortcuts", func(t *testing.T) {
+	t.Run("raw gh write is steered to the mediated tool", func(t *testing.T) {
 		tool, perms := newBashToolWithToolingPerms(workingDir, false, false, true)
 		resp := runBashTool(t, tool, ctx, BashParams{
 			Description: "gh write",
 			Command:     "gh pr create --title t",
 		})
 		require.Equal(t, 1, perms.bypassCount)
-		require.Contains(t, resp.Content, "denied")
+		require.False(t, resp.StopTurn)
+		require.True(t, resp.IsError)
+		require.Contains(t, resp.Content, "`gh` tool")
 	})
 
 	t.Run("git status stays unblocked", func(t *testing.T) {

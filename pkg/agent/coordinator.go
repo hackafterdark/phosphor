@@ -956,6 +956,8 @@ func (c *coordinator) buildAgent(ctx context.Context, prompt *prompt.Prompt, age
 			Enabled:        true,
 			HTTPSOnly:      c.cfg.Config().ShouldEgressHTTPSONly(),
 			AllowedHosts:   c.cfg.Config().EffectiveEgressAllowedHosts(),
+			DeniedHosts:    c.cfg.Config().EffectiveEgressDeniedHosts(),
+			DefaultPolicy:  c.cfg.Config().EgressDefaultPolicy(),
 			DenyPrivateIPs: c.cfg.Config().ShouldDenyEgressPrivateIPs(),
 			MaxBodyBytes:   c.cfg.Config().EgressMaxBodyBytes(),
 		}
@@ -1130,7 +1132,7 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 	allTools = append(
 		allTools,
 		tools.NewUpdateGoalTool(c.goalService),
-		tools.NewBashTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Tools.Bash, c.cfg.Config().Options.Attribution, modelID, c.redactionPolicy, gitTooling, ghTooling),
+		tools.NewBashTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Tools.Bash, c.cfg.Config().Options.Attribution, modelID, c.redactionPolicy, gitTooling, ghTooling, config.EffectiveBashTimeout(c.cfg.Config())),
 		tools.NewPhosphorInfoTool(c.cfg, c.lspManager, c.allSkills, c.activeSkills, c.skillTracker),
 	)
 

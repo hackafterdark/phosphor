@@ -95,3 +95,94 @@ func TestPolicyControlContextRejectsResolvedPrivateAddresses(t *testing.T) {
 	require.Contains(t, err.Error(), "private or reserved")
 	require.NoError(t, p.ControlContext(t.Context(), "tcp", "93.184.216.247:443", nil))
 }
+
+func TestPolicyDenylistPrecedence(t *testing.T) {
+	t.Parallel()
+	// Denylist takes precedence over allowlist: gist.github.com is denied even
+	// though *.github.com would allow it.
+	p := egress.Policy{
+		HTTPSOnly:    true,
+		AllowedHosts: []string{"*.github.com"},
+		DeniedHosts:  []string{"gist.github.com"},
+	}
+	act, reason := p.Check(mustURL(t, "https://api.github.com"))
+	require.Equal(t, egress.Allow, act, "api.github.com allowed by wildcard: %s", reason)
+
+	act, reason = p.Check(mustURL(t, "https://gist.github.com"))
+	require.Equal(t, egress.Deny, act, "gist.github.com denied by explicit denylist: %s", reason)
+	require.Contains(t, reason, "explicitly denied")
+}
+
+func TestPolicyDefaultPolicyAllow(t *testing.T) {
+	t.Parallel()
+	// default_policy: "allow" with empty allowed_hosts opts into open egress.
+	p := egress.Policy{
+		HTTPSOnly:     true,
+		DeniedHosts:   []string{"github.com", "*.github.com"},
+		DefaultPolicy: "allow",
+	}
+	act, _ := p.Check(mustURL(t, "https://pypi.org"))
+	require.Equal(t, egress.Allow, act, "pypi.org allowed by default_policy=allow")
+
+	act, reason := p.Check(mustURL(t, "https://github.com"))
+	require.Equal(t, egress.Deny, act, "github.com denied by denylist: %s", reason)
+
+	act, reason = p.Check(mustURL(t, "https://api.github.com"))
+	require.Equal(t, egress.Deny, act, "api.github.com denied by wildcard: %s", reason)
+
+	// HTTP still blocked when https_only is true.
+	act, _ = p.Check(mustURL(t, "http://pypi.org"))
+	require.Equal(t, egress.Deny, act, "http blocked by https_only")
+}
+
+func TestPolicyDefaultPolicyDeny(t *testing.T) {
+	t.Parallel()
+	// Empty allowed_hosts with default_policy: "deny" (or empty) fails closed.
+	p := egress.Policy{
+		HTTPSOnly:     true,
+		DeniedHosts:   []string{"github.com"},
+		DefaultPolicy: "deny",
+	}
+	act, _ := p.Check(mustURL(t, "https://pypi.org"))
+	require.Equal(t, egress.Deny, act, "pypi.org denied by default_policy=deny")
+
+	p.DefaultPolicy = ""
+	act, _ = p.Check(mustURL(t, "https://pypi.org"))
+	require.Equal(t, egress.Deny, act, "pypi.org denied when default_policy is empty")
+}
+
+func TestPolicyDenylistNormalization(t *testing.T) {
+	t.Parallel()
+	// Port-suffixed and trailing-dot variants are normalized before matching.
+	p := egress.Policy{
+		HTTPSOnly:     true,
+		DeniedHosts:   []string{"github.com"},
+		DefaultPolicy: "allow",
+	}
+	act, _ := p.Check(mustURL(t, "https://github.com:443"))
+	require.Equal(t, egress.Deny, act, "github.com:443 denied (port stripped)")
+
+	act, _ = p.Check(mustURL(t, "https://github.com."))
+	require.Equal(t, egress.Deny, act, "github.com. denied (trailing dot stripped)")
+
+	act, _ = p.Check(mustURL(t, "https://GITHUB.COM"))
+	require.Equal(t, egress.Deny, act, "GITHUB.COM denied (case-insensitive)")
+}
+
+func TestPolicyDenyPrivateIPsWithDefaultAllow(t *testing.T) {
+	t.Parallel()
+	// Private IP denial still applies even when default_policy is "allow".
+	p := egress.Policy{
+		HTTPSOnly:      true,
+		DenyPrivateIPs: true,
+		DefaultPolicy:  "allow",
+	}
+	act, _ := p.Check(mustURL(t, "https://127.0.0.1"))
+	require.Equal(t, egress.Deny, act, "loopback denied by deny_private_ips")
+
+	act, _ = p.Check(mustURL(t, "https://169.254.169.254"))
+	require.Equal(t, egress.Deny, act, "cloud-metadata denied by deny_private_ips")
+
+	act, _ = p.Check(mustURL(t, "https://10.0.0.1"))
+	require.Equal(t, egress.Deny, act, "private range denied by deny_private_ips")
+}

@@ -96,9 +96,10 @@ func TestBashTool_CustomAutoBackgroundThreshold(t *testing.T) {
 
 type recordingPermissionService struct {
 	*pubsub.Broker[permission.PermissionRequest]
-	requestCount int
-	bypassCount  int
-	allow        bool
+	requestCount   int
+	bypassCount    int
+	allow          bool
+	nonInteractive bool
 }
 
 func (m *recordingPermissionService) Request(ctx context.Context, req permission.CreatePermissionRequest) (bool, error) {
@@ -127,9 +128,13 @@ func (m *recordingPermissionService) SkipRequests() bool {
 	return false
 }
 
-func (m *recordingPermissionService) SetNonInteractive(nonInteractive bool) {}
+func (m *recordingPermissionService) SetNonInteractive(nonInteractive bool) {
+	m.nonInteractive = nonInteractive
+}
 
-func (m *recordingPermissionService) IsNonInteractive() bool { return false }
+func (m *recordingPermissionService) IsNonInteractive() bool {
+	return m.nonInteractive
+}
 
 func (m *recordingPermissionService) SubscribeNotifications(ctx context.Context) <-chan pubsub.Event[permission.PermissionNotification] {
 	return make(<-chan pubsub.Event[permission.PermissionNotification])
@@ -138,7 +143,7 @@ func (m *recordingPermissionService) SubscribeNotifications(ctx context.Context)
 func newBashToolForTest(workingDir string) fantasy.AgentTool {
 	permissions := &mockBashPermissionService{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
 	attribution := &config.Attribution{TrailerStyle: config.TrailerStyleNone}
-	return NewBashTool(permissions, workingDir, config.ToolBash{}, attribution, "test-model", nil, false, false)
+	return NewBashTool(permissions, workingDir, config.ToolBash{}, attribution, "test-model", nil, false, false, 0)
 }
 
 func newBashToolWithRecordingPerms(workingDir string, allow bool) (fantasy.AgentTool, *recordingPermissionService) {
@@ -147,7 +152,7 @@ func newBashToolWithRecordingPerms(workingDir string, allow bool) (fantasy.Agent
 		allow:  allow,
 	}
 	attribution := &config.Attribution{TrailerStyle: config.TrailerStyleNone}
-	return NewBashTool(perms, workingDir, config.ToolBash{}, attribution, "test-model", nil, false, false), perms
+	return NewBashTool(perms, workingDir, config.ToolBash{}, attribution, "test-model", nil, false, false, 0), perms
 }
 
 func TestBashTool_ChainedCommandsRequirePermission(t *testing.T) {
@@ -187,6 +192,7 @@ func TestBashTool_ChainedCommandsDenied(t *testing.T) {
 
 	require.Equal(t, 1, perms.requestCount)
 	require.Contains(t, resp.Content, "User denied permission")
+	require.True(t, resp.StopTurn, "a true permission denial must halt the turn")
 }
 
 func runBashTool(t *testing.T, tool fantasy.AgentTool, ctx context.Context, params BashParams) fantasy.ToolResponse {
@@ -209,7 +215,7 @@ func runBashTool(t *testing.T, tool fantasy.AgentTool, ctx context.Context, para
 func newBashToolWithCfg(workingDir string, cfg config.ToolBash) fantasy.AgentTool {
 	permissions := &mockBashPermissionService{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
 	attribution := &config.Attribution{TrailerStyle: config.TrailerStyleNone}
-	return NewBashTool(permissions, workingDir, cfg, attribution, "test-model", nil, false, false)
+	return NewBashTool(permissions, workingDir, cfg, attribution, "test-model", nil, false, false, 0)
 }
 
 // TestBashTool_ConfigAwareBannedCommands verifies that user-configured
@@ -293,7 +299,7 @@ func TestBashTool_InterpreterCodeExecutionBlocked(t *testing.T) {
 	// blocked forms with "not allowed for security reasons" regardless.
 	permissions := &mockBashPermissionService{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
 	attribution := &config.Attribution{TrailerStyle: config.TrailerStyleNone}
-	tool := NewBashTool(permissions, workingDir, config.ToolBash{SandboxMode: config.SandboxModeOff}, attribution, "test-model", nil, false, false)
+	tool := NewBashTool(permissions, workingDir, config.ToolBash{SandboxMode: config.SandboxModeOff}, attribution, "test-model", nil, false, false, 0)
 
 	blocked := []string{
 		"python -c 'import os; print(os.environ)'",

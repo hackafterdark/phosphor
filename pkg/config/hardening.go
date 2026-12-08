@@ -297,7 +297,9 @@ func egressEqual(a, b *EgressIsolationConfig) bool {
 		triEqual(a.DenyPrivateIPs, b.DenyPrivateIPs) &&
 		triEqual(a.RouteSubprocesses, b.RouteSubprocesses) &&
 		a.MaxBodyBytes == b.MaxBodyBytes &&
-		slices.Equal(a.AllowedHosts, b.AllowedHosts)
+		slices.Equal(a.AllowedHosts, b.AllowedHosts) &&
+		slices.Equal(a.DeniedHosts, b.DeniedHosts) &&
+		a.DefaultPolicy == b.DefaultPolicy
 }
 
 func triEqual(a, b *bool) bool {
@@ -313,6 +315,7 @@ func cloneEgressIsolation(e *EgressIsolationConfig) *EgressIsolationConfig {
 	}
 	c := *e
 	c.AllowedHosts = slices.Clone(e.AllowedHosts)
+	c.DeniedHosts = slices.Clone(e.DeniedHosts)
 	return &c
 }
 

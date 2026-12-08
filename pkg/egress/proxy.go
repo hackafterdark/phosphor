@@ -84,7 +84,13 @@ func (p *Proxy) ProxyURL() string { return "http://" + p.Addr() }
 // ProxyAuthURL is the proxy URL that carries the per-process authentication token
 // as standard proxy-URL userinfo. Well-behaved CLIs use this form so they can
 // authenticate to the broker without Phosphor modifying their request headers.
-func (p *Proxy) ProxyAuthURL() string { return "http://" + p.authToken + "@" + p.Addr() }
+// The token is repeated as both username and password: git/libcurl treats a
+// userinfo without a password as incomplete and falls into its credential
+// prompt path, which GIT_TERMINAL_PROMPT=0 then refuses. The broker checks
+// only the username, so the password half exposes no additional secret.
+func (p *Proxy) ProxyAuthURL() string {
+	return "http://" + p.authToken + ":" + p.authToken + "@" + p.Addr()
+}
 
 // AuthToken is the per-process secret the broker requires in Proxy-Authorization.
 func (p *Proxy) AuthToken() string { return p.authToken }
@@ -121,7 +127,14 @@ func (p *Proxy) ProxyEnv() []string {
 
 func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 	if !p.authorized(r) {
-		http.Error(w, "proxy authentication required", http.StatusUnauthorized)
+		// 407 + Proxy-Authenticate is what prompts HTTP clients to retry
+		// with credentials. libcurl/git only send Proxy-Authorization after
+		// this challenge (they never send it preemptively), so a bare 401
+		// leaves git stuck on its credential prompt. Go's net/http sends the
+		// header preemptively from the proxy URL userinfo and ignores the
+		// challenge, so it is unaffected.
+		w.Header().Set("Proxy-Authenticate", `Basic realm="egress"`)
+		http.Error(w, "proxy authentication required", http.StatusProxyAuthRequired)
 		return
 	}
 	if strings.EqualFold(r.Method, "CONNECT") {
@@ -240,6 +253,27 @@ func (p *Proxy) handleForward(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		body = b
+	}
+
+	// When default-allow is active (no allowlist), refuse to resolve sealed tokens
+	// for any destination — the whole point of sealing is that a credential may only
+	// be unsealed toward an operator-named host. Without an allowlist, we cannot tell
+	// which hosts were explicitly named, so we refuse resolution entirely.
+	if len(p.policy.AllowedHosts) == 0 && p.policy.DefaultPolicy == "allow" {
+		if p.store.HasToken(string(body)) {
+			slog.Debug("Egress proxy refused sealed token in default-allow mode", "url", r.URL.String())
+			http.Error(w, ErrUnresolvedSentinel.Error(), http.StatusFailedDependency)
+			return
+		}
+		for _, values := range r.Header {
+			for _, value := range values {
+				if p.store.HasToken(value) {
+					slog.Debug("Egress proxy refused sealed token in default-allow mode", "url", r.URL.String())
+					http.Error(w, ErrUnresolvedSentinel.Error(), http.StatusFailedDependency)
+					return
+				}
+			}
+		}
 	}
 
 	outBody, _, bodyUnresolved := RestoreString(string(body), p.store)

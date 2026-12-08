@@ -733,6 +733,14 @@ type AgentConfig struct {
 	// built-in default (8); a negative value disables the guard.
 	MaxConsecutiveToolFailuresHeadless int `json:"max_consecutive_tool_failures_headless,omitempty" jsonschema:"description=Consecutive same-tool failures tolerated in headless/unattended runs (0 = default 8\\, negative = unlimited),default=0"`
 
+	// BashTimeoutSec is the default per-command wall-clock timeout for the
+	// bash tool, in seconds. A value of 0 means use the built-in default
+	// (300); a negative value disables the timeout entirely, so a command
+	// (for example a hung test suite or a build waiting on the network)
+	// may run indefinitely. A positive value caps every bash command at
+	// that many seconds unless the call overrides it with its own timeout.
+	BashTimeoutSec int `json:"bash_timeout_sec,omitempty" jsonschema:"description=Default per-command bash timeout in seconds (0 = default 300\\, negative = disabled),default=0"`
+
 	// StructuralSearchLanguages restricts which languages appear in the
 	// structural_search tool description in the system prompt. When empty,
 	// all supported languages are listed. Setting a non-empty list causes
@@ -749,6 +757,30 @@ type AgentConfig struct {
 	// discovers them on demand through the tool_search tool. When nil, MCP
 	// tools are advertised directly as before.
 	ToolSearch *ToolSearchConfig `json:"tool_search,omitempty" jsonschema:"description=Deferred MCP tool schemas with on-demand tool_search discovery"`
+}
+
+// DefaultBashTimeoutSec is the built-in per-command bash timeout (in seconds)
+// applied when options.agent.bash_timeout_sec is unset (0).
+const DefaultBashTimeoutSec = 300
+
+// EffectiveBashTimeout resolves the per-command bash wall-clock timeout from
+// the loaded config. An unset value (0) falls back to the built-in default
+// (300s); a negative value disables the timeout (returns 0, so a command may
+// run indefinitely); a positive value is used as-is. It is nil-safe at every
+// level (Config, Options, Agent).
+func EffectiveBashTimeout(cfg *Config) time.Duration {
+	sec := 0
+	if cfg != nil && cfg.Options != nil && cfg.Options.Agent != nil {
+		sec = cfg.Options.Agent.BashTimeoutSec
+	}
+	switch {
+	case sec == 0:
+		return DefaultBashTimeoutSec * time.Second
+	case sec < 0:
+		return 0
+	default:
+		return time.Duration(sec) * time.Second
+	}
 }
 
 // ToolSearchConfig controls the deferred-tool-schema feature (G10). MCP tool
@@ -1585,6 +1617,14 @@ type EgressIsolationConfig struct {
 	// AllowedHosts is the egress destination allowlist the broker enforces. Deny-by-
 	// default: an empty list permits no destination.
 	AllowedHosts []string `json:"allowed_hosts,omitempty" jsonschema:"description=Hosts the egress broker may resolve sentinels toward (deny by default)"`
+	// DeniedHosts is the egress destination blocklist. Checked before AllowedHosts,
+	// so a host matching both is denied. Uses the same glob/subdomain matching as
+	// AllowedHosts.
+	DeniedHosts []string `json:"denied_hosts,omitempty" jsonschema:"description=Hosts the egress broker refuses even if otherwise allowed"`
+	// DefaultPolicy controls behavior when AllowedHosts is empty. Empty or "deny"
+	// preserves the fail-closed default (deny all); "allow" opts into open egress
+	// with only the blocklist and protocol guards applied.
+	DefaultPolicy string `json:"default_policy,omitempty" jsonschema:"description=Behavior when allowed_hosts is empty: deny (default) or allow"`
 	// DenyPrivateIPs refuses literal-IP destinations in the loopback/private/link-
 	// local/metadata ranges even if allowlisted. Tri-state: nil means enabled.
 	DenyPrivateIPs *bool `json:"deny_private_ips,omitempty" jsonschema:"description=Refuse private and reserved IP destinations at the broker,defaults=true"`
@@ -1631,6 +1671,9 @@ func (e *EgressIsolationConfig) ValidateEgressUpstreamProxy() error {
 	}
 	if e.CABundle != "" && !filepath.IsAbs(e.CABundle) {
 		return fmt.Errorf("egress.ca_bundle: must be an absolute path, got %q", e.CABundle)
+	}
+	if e.DefaultPolicy != "" && e.DefaultPolicy != "deny" && e.DefaultPolicy != "allow" {
+		return fmt.Errorf("egress.default_policy: must be \"deny\" or \"allow\", got %q", e.DefaultPolicy)
 	}
 	return nil
 }
@@ -1755,6 +1798,24 @@ func (c Config) EffectiveEgressAllowedHosts() []string {
 		return nil
 	}
 	return c.Security.EgressIsolation.AllowedHosts
+}
+
+// EffectiveEgressDeniedHosts is the broker's destination blocklist. Checked before
+// AllowedHosts, so a host matching both is denied.
+func (c Config) EffectiveEgressDeniedHosts() []string {
+	if c.Security == nil || c.Security.EgressIsolation == nil {
+		return nil
+	}
+	return c.Security.EgressIsolation.DeniedHosts
+}
+
+// EgressDefaultPolicy is the broker's default policy when AllowedHosts is empty.
+// Empty or "deny" preserves fail-closed behavior; "allow" opts into open egress.
+func (c Config) EgressDefaultPolicy() string {
+	if c.Security == nil || c.Security.EgressIsolation == nil {
+		return ""
+	}
+	return c.Security.EgressIsolation.DefaultPolicy
 }
 
 // ShouldDenyEgressPrivateIPs reports whether the broker refuses private and reserved

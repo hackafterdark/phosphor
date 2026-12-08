@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"fmt"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -291,5 +292,39 @@ func rawAppendLiteral(b *strings.Builder, parts ...syntax.WordPart) {
 		case *syntax.DblQuoted:
 			rawAppendLiteral(b, part.Parts...)
 		}
+	}
+}
+
+// rawGitGhSteerMessage builds the non-fatal steering message returned when a
+// raw git/gh invocation in bash is gated in favor of the mediated tool. It is
+// tool-routing guidance, not a security denial: StopTurn stays false so the
+// headless loop feeds the message back and the model can switch to the
+// mediated git/gh tool and continue the turn. A model that keeps retrying raw
+// git/gh is still halted by the consecutive-tool-failure loop guard.
+func rawGitGhSteerMessage(gateReason string) string {
+	const lead = "Raw git/gh commands in bash are gated; this command was not run."
+	// gateReason is "git <sub>", "gh <sub>", or a wrapper / missing-subcommand
+	// form. Recover the tool, and the subcommand when one is named.
+	var tool, sub string
+	if rest, ok := strings.CutPrefix(gateReason, "git "); ok {
+		tool = "git"
+		if !strings.HasPrefix(rest, "without") {
+			sub = rest
+		}
+	} else if rest, ok := strings.CutPrefix(gateReason, "gh "); ok {
+		tool = "gh"
+		if !strings.HasPrefix(rest, "without") && !strings.HasPrefix(rest, "with non-literal") {
+			sub = rest
+		}
+	}
+	switch {
+	case tool == "git" && sub != "":
+		return fmt.Sprintf("%s Use the `git` tool instead: pass subcommand %q with the remaining flags as separate args entries.", lead, sub)
+	case tool == "gh" && sub != "":
+		return fmt.Sprintf("%s Use the `gh` tool instead: pass subcommand %q with the remaining flags as separate args entries.", lead, sub)
+	case tool != "":
+		return fmt.Sprintf("%s Use the `%s` tool instead (subcommand plus args).", lead, tool)
+	default:
+		return lead + " Use the `git` or `gh` tool (subcommand plus args) instead of raw git/gh in bash."
 	}
 }
