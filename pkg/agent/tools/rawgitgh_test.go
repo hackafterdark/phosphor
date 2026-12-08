@@ -90,7 +90,7 @@ func newBashToolWithToolingPerms(workingDir string, allow bool, gitTooling, ghTo
 		allow:  allow,
 	}
 	attribution := &config.Attribution{TrailerStyle: config.TrailerStyleNone}
-	return NewBashTool(perms, workingDir, config.ToolBash{}, attribution, "test-model", nil, gitTooling, ghTooling), perms
+	return NewBashTool(perms, workingDir, config.ToolBash{}, attribution, "test-model", nil, gitTooling, ghTooling, 0), perms
 }
 
 // TestBashTool_RawGitGhTiering pins the tool-aware tiering: raw

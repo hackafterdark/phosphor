@@ -31,6 +31,7 @@ type BashParams struct {
 	WorkingDir          string `json:"working_dir,omitempty" description:"The working directory to execute the command in (defaults to current directory)"`
 	RunInBackground     bool   `json:"run_in_background,omitempty" description:"Set to true (boolean) to run this command in the background. Use job_output to read the output later."`
 	AutoBackgroundAfter int    `json:"auto_background_after,omitempty" description:"Seconds to wait before automatically moving the command to a background job (default: 60)"`
+	Timeout             int    `json:"timeout,omitempty" description:"Per-command wall-clock timeout in seconds (overrides the default; capped at 1800). The command is killed on expiry."`
 	Sandbox             string `json:"sandbox,omitempty" description:"Set to \"escalate\" to request running the command outside the sandbox after a sandbox denial was observed. The user must approve this escalation explicitly; do not request it preemptively."`
 }
 
@@ -40,6 +41,7 @@ type BashPermissionsParams struct {
 	WorkingDir          string `json:"working_dir"`
 	RunInBackground     bool   `json:"run_in_background"`
 	AutoBackgroundAfter int    `json:"auto_background_after"`
+	Timeout             int    `json:"timeout"`
 	Sandbox             string `json:"sandbox"`
 }
 
@@ -64,6 +66,7 @@ const (
 	DefaultAutoBackgroundAfter = 60 // Commands taking longer automatically become background jobs
 	MaxOutputLength            = 30000
 	BashNoOutput               = "no output"
+	MaxBashTimeoutSec          = 1800 // Per-call timeout cap in seconds
 )
 
 //go:embed bash.md.tpl
@@ -446,7 +449,7 @@ func blockFuncs(ctx context.Context, cfg config.ToolBash) []shell.BlockFunc {
 	return funcs
 }
 
-func NewBashTool(permissions permission.Service, workingDir string, bashCfg config.ToolBash, attribution *config.Attribution, modelID string, policy *Policy, gitTooling, ghTooling bool) fantasy.AgentTool {
+func NewBashTool(permissions permission.Service, workingDir string, bashCfg config.ToolBash, attribution *config.Attribution, modelID string, policy *Policy, gitTooling, ghTooling bool, defaultTimeout time.Duration) fantasy.AgentTool {
 	return fantasy.NewAgentTool(
 		BashToolName,
 		string(bashDescription(workingDir, bashCfg, attribution, modelID, gitTooling, ghTooling)),
@@ -463,6 +466,15 @@ func NewBashTool(permissions permission.Service, workingDir string, bashCfg conf
 			}
 			if params.Command == "" {
 				return fantasy.NewTextErrorResponse("missing command"), nil
+			}
+
+			// Compute effective timeout: per-call override (capped) > config default > disabled.
+			effectiveTimeout := defaultTimeout
+			if params.Timeout > 0 {
+				cappedTimeout := min(params.Timeout, MaxBashTimeoutSec)
+				effectiveTimeout = time.Duration(cappedTimeout) * time.Second
+			} else if params.Timeout < 0 {
+				effectiveTimeout = 0 // Explicitly disabled for this call.
 			}
 
 			// Advisory steering for redundant search commands: grep/rg/find
@@ -642,7 +654,7 @@ func NewBashTool(permissions permission.Service, workingDir string, bashCfg conf
 				bgManager := shell.GetBackgroundShellManager()
 				bgManager.Cleanup()
 				// Use background context so it continues after tool returns
-				bgShell, err := bgManager.Start(ctx, execWorkingDir, absWorkingDir, blockFuncs(ctx, bashCfg), params.Command, params.Description, shell.WithTrustedRoots(trustedRoots), shell.WithProxyEnv(egress.SubprocessProxyEnv()), shell.WithSandboxMode(sandboxMode), shell.WithSandboxLimits(bashCfg.BashSandboxLimits()))
+				bgShell, err := bgManager.Start(ctx, execWorkingDir, absWorkingDir, blockFuncs(ctx, bashCfg), params.Command, params.Description, shell.WithTrustedRoots(trustedRoots), shell.WithProxyEnv(egress.SubprocessProxyEnv()), shell.WithSandboxMode(sandboxMode), shell.WithSandboxLimits(bashCfg.BashSandboxLimits()), shell.WithTimeout(effectiveTimeout))
 				if err != nil {
 					return fantasy.ToolResponse{}, fmt.Errorf("error starting background shell: %w", err)
 				}
@@ -707,7 +719,7 @@ func NewBashTool(permissions permission.Service, workingDir string, bashCfg conf
 			// Start with detached context so it can survive if moved to background
 			bgManager := shell.GetBackgroundShellManager()
 			bgManager.Cleanup()
-			bgShell, err := bgManager.Start(ctx, execWorkingDir, absWorkingDir, blockFuncs(ctx, bashCfg), params.Command, params.Description, shell.WithTrustedRoots(trustedRoots), shell.WithProxyEnv(egress.SubprocessProxyEnv()), shell.WithSandboxMode(sandboxMode), shell.WithSandboxLimits(bashCfg.BashSandboxLimits()))
+			bgShell, err := bgManager.Start(ctx, execWorkingDir, absWorkingDir, blockFuncs(ctx, bashCfg), params.Command, params.Description, shell.WithTrustedRoots(trustedRoots), shell.WithProxyEnv(egress.SubprocessProxyEnv()), shell.WithSandboxMode(sandboxMode), shell.WithSandboxLimits(bashCfg.BashSandboxLimits()), shell.WithTimeout(effectiveTimeout))
 			if err != nil {
 				return fantasy.ToolResponse{}, fmt.Errorf("error starting shell: %w", err)
 			}
@@ -748,6 +760,12 @@ func NewBashTool(permissions permission.Service, workingDir string, bashCfg conf
 				// Remove from background manager since we're returning directly
 				// Don't call Kill() as it cancels the context and corrupts the exit code
 				bgManager.Remove(bgShell.ID)
+
+				// Check if the command was killed by timeout.
+				if bgShell.TimedOut() {
+					timeoutMsg := bashTimeoutMessage(stdout, stderr, effectiveTimeout)
+					return fantasy.NewTextErrorResponse(timeoutMsg), nil
+				}
 
 				interrupted := shell.IsInterrupt(execErr)
 				exitCode := shell.ExitCode(execErr)
@@ -873,4 +891,34 @@ func countLines(s string) int {
 
 func normalizeWorkingDir(path string) string {
 	return filepath.ToSlash(path)
+}
+
+// bashTimeoutMessage builds a non-fatal timeout error response with partial
+// output and guidance to run targeted tests instead of the full suite.
+func bashTimeoutMessage(stdout, stderr string, timeout time.Duration) string {
+	var msg strings.Builder
+	msg.WriteString(fmt.Sprintf("Command timed out after %v and was killed.\n\n", timeout))
+
+	// Include partial output if available.
+	if stdout != "" || stderr != "" {
+		msg.WriteString("Partial output captured before kill:\n")
+		if stdout != "" {
+			msg.WriteString("=== stdout ===\n")
+			msg.WriteString(TruncateOutput(stdout))
+			msg.WriteString("\n\n")
+		}
+		if stderr != "" {
+			msg.WriteString("=== stderr ===\n")
+			msg.WriteString(TruncateOutput(stderr))
+			msg.WriteString("\n\n")
+		}
+	}
+
+	msg.WriteString("Guidance: Run targeted tests instead of the full test suite. For example:\n")
+	msg.WriteString("- Instead of `go test ./...`, run `go test ./pkg/specific/package -run TestSpecificTest`\n")
+	msg.WriteString("- Instead of `npm test`, run `npm test -- --grep \"specific test pattern\"`\n")
+	msg.WriteString("- Instead of `pytest`, run `pytest tests/test_specific.py::test_name`\n")
+	msg.WriteString("- Use the `timeout` parameter to set a shorter per-call timeout for faster feedback\n")
+
+	return msg.String()
 }

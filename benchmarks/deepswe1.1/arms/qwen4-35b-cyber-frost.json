@@ -32,6 +32,7 @@
   "options": {
     "auto_lsp": true,
     "agent": {
+      "bash_timeout_sec": 300,
       "max_consecutive_tool_failures_headless": 8,
       "microcompaction": {
         "enabled": true,
@@ -51,14 +52,12 @@
       "deny_private_ips": true,
       "default_policy": "allow",
       "denied_hosts": [
-        "github.com",
-        "*.github.com",
+        "api.github.com",
+        "gist.github.com",
         "gitlab.com",
         "*.gitlab.com",
         "bitbucket.org",
         "*.bitbucket.org",
-        "sourcegraph.com",
-        "*.sourcegraph.com",
         "grep.app",
         "searchcode.com"
       ]

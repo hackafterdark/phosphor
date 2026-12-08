@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/charmbracelet/x/exp/slice"
 	"github.com/hackafterdark/phosphor/internal/filepathext"
@@ -113,6 +114,12 @@ type Options struct {
 	// SandboxLimits carries optional kernel resource caps for sandboxed
 	// children; see [sandbox.ResourceLimits]. Zero values mean no limit.
 	SandboxLimits sandbox.ResourceLimits
+	// Timeout, when positive, bounds the wall-clock lifetime of the whole
+	// command (and its process group). On expiry the shell context is
+	// cancelled, which the exec handler turns into a process-group kill so
+	// grandchildren (pytest, deno, go test, node) are not orphaned. Zero
+	// means no timeout.
+	Timeout time.Duration
 }
 
 // NewShell creates a new shell instance with the given options

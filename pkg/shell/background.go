@@ -3,6 +3,7 @@ package shell
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -125,6 +126,16 @@ func WithSandboxLimits(limits sandbox.ResourceLimits) StartOption {
 	}
 }
 
+// WithTimeout bounds the wall-clock lifetime of the command. When the
+// deadline passes the shell context is cancelled, which the exec handler
+// turns into a process-group kill so child test runners are not orphaned.
+// A non-positive value is a no-op (no timeout).
+func WithTimeout(d time.Duration) StartOption {
+	return func(opts *Options) {
+		opts.Timeout = d
+	}
+}
+
 // Start creates and starts a new background shell with the given command.
 func (m *BackgroundShellManager) Start(ctx context.Context, workingDir string, workspace string, blockFuncs []BlockFunc, command string, description string, opts ...StartOption) (*BackgroundShell, error) {
 	// Check job limit
@@ -145,7 +156,17 @@ func (m *BackgroundShellManager) Start(ctx context.Context, workingDir string, w
 
 	shell := NewShell(shellOpts)
 
-	shellCtx, cancel := context.WithCancel(ctx)
+	// Derive the shell context once. With a timeout set, use a deadline
+	// context so the exec handler's process-group kill fires on expiry;
+	// otherwise a plain cancellable context. The returned cancel doubles as
+	// the manual-kill handle in both cases.
+	var shellCtx context.Context
+	var cancel context.CancelFunc
+	if shellOpts.Timeout > 0 {
+		shellCtx, cancel = context.WithTimeout(ctx, shellOpts.Timeout)
+	} else {
+		shellCtx, cancel = context.WithCancel(ctx)
+	}
 
 	bgShell := &BackgroundShell{
 		ID:          id,
@@ -274,6 +295,12 @@ func (bs *BackgroundShell) IsDone() bool {
 	default:
 		return false
 	}
+}
+
+// TimedOut reports whether the command was killed by its wall-clock timeout.
+// The exitErr is written before close(done), so reading it after done is safe.
+func (bs *BackgroundShell) TimedOut() bool {
+	return errors.Is(bs.exitErr, context.DeadlineExceeded)
 }
 
 // Wait blocks until the background shell completes.

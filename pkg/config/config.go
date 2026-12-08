@@ -733,6 +733,14 @@ type AgentConfig struct {
 	// built-in default (8); a negative value disables the guard.
 	MaxConsecutiveToolFailuresHeadless int `json:"max_consecutive_tool_failures_headless,omitempty" jsonschema:"description=Consecutive same-tool failures tolerated in headless/unattended runs (0 = default 8\\, negative = unlimited),default=0"`
 
+	// BashTimeoutSec is the default per-command wall-clock timeout for the
+	// bash tool, in seconds. A value of 0 means use the built-in default
+	// (300); a negative value disables the timeout entirely, so a command
+	// (for example a hung test suite or a build waiting on the network)
+	// may run indefinitely. A positive value caps every bash command at
+	// that many seconds unless the call overrides it with its own timeout.
+	BashTimeoutSec int `json:"bash_timeout_sec,omitempty" jsonschema:"description=Default per-command bash timeout in seconds (0 = default 300\\, negative = disabled),default=0"`
+
 	// StructuralSearchLanguages restricts which languages appear in the
 	// structural_search tool description in the system prompt. When empty,
 	// all supported languages are listed. Setting a non-empty list causes
@@ -749,6 +757,30 @@ type AgentConfig struct {
 	// discovers them on demand through the tool_search tool. When nil, MCP
 	// tools are advertised directly as before.
 	ToolSearch *ToolSearchConfig `json:"tool_search,omitempty" jsonschema:"description=Deferred MCP tool schemas with on-demand tool_search discovery"`
+}
+
+// DefaultBashTimeoutSec is the built-in per-command bash timeout (in seconds)
+// applied when options.agent.bash_timeout_sec is unset (0).
+const DefaultBashTimeoutSec = 300
+
+// EffectiveBashTimeout resolves the per-command bash wall-clock timeout from
+// the loaded config. An unset value (0) falls back to the built-in default
+// (300s); a negative value disables the timeout (returns 0, so a command may
+// run indefinitely); a positive value is used as-is. It is nil-safe at every
+// level (Config, Options, Agent).
+func EffectiveBashTimeout(cfg *Config) time.Duration {
+	sec := 0
+	if cfg != nil && cfg.Options != nil && cfg.Options.Agent != nil {
+		sec = cfg.Options.Agent.BashTimeoutSec
+	}
+	switch {
+	case sec == 0:
+		return DefaultBashTimeoutSec * time.Second
+	case sec < 0:
+		return 0
+	default:
+		return time.Duration(sec) * time.Second
+	}
 }
 
 // ToolSearchConfig controls the deferred-tool-schema feature (G10). MCP tool
