@@ -133,6 +133,12 @@ func TestGhWriteSecretGate(t *testing.T) {
 	err = ghWriteSecretGate([]string{"--title", "aws_secret_access_key = " + secret}, nil)
 	require.Error(t, err)
 
+	// Release notes are scanned like titles and bodies.
+	err = ghWriteSecretGate([]string{"--tag", "v1.2.3", "--notes", "aws_secret_access_key = " + secret}, nil)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "--notes")
+	require.NotContains(t, err.Error(), secret)
+
 	// Clean content passes.
 	require.NoError(t, ghWriteSecretGate([]string{"--title", "sync", "--body", "updated the widget"}, nil))
 	require.NoError(t, ghWriteSecretGate(nil, nil))
@@ -274,7 +280,7 @@ func TestValidateGhInvocation_Tiers(t *testing.T) {
 		require.NoError(t, err, sub)
 		require.Equal(t, gitTierReadOnly, tier, sub)
 	}
-	local := []string{"pr create", "pr comment", "issue comment"}
+	local := []string{"pr create", "pr comment", "issue comment", "release create", "release edit"}
 	for _, sub := range local {
 		_, tier, err := validateGhInvocation(sub, nil)
 		require.NoError(t, err, sub)
@@ -289,6 +295,35 @@ func TestValidateGhInvocation_Tiers(t *testing.T) {
 	_, tier, err = validateGhInvocation("pr checkout", nil)
 	require.NoError(t, err)
 	require.Equal(t, gitTierGated, tier)
+	_, tier, err = validateGhInvocation("release delete", []string{"v1.2.3"})
+	require.NoError(t, err)
+	require.Equal(t, gitTierGated, tier)
+}
+
+func TestValidateGhInvocation_ReleaseTags(t *testing.T) {
+	t.Parallel()
+	// Tags are accepted on all release subcommands.
+	for _, sub := range []string{"release view", "release create", "release edit", "release delete"} {
+		_, _, err := validateGhInvocation(sub, []string{"v1.2.3"})
+		require.NoError(t, err, sub)
+	}
+	// Flags and tags combine on create/edit/delete.
+	_, _, err := validateGhInvocation("release create",
+		[]string{"v1.2.3", "--title", "Launch", "--notes", "First release", "--draft"})
+	require.NoError(t, err)
+	_, _, err = validateGhInvocation("release delete", []string{"v1.2.3", "--cleanup-tag", "--yes"})
+	require.NoError(t, err)
+	// Invalid tags are rejected.
+	for _, tag := range []string{"", "has space", "--force", "semi;colon", "$dollar", strings.Repeat("a", 200)} {
+		_, _, err := validateGhInvocation("release create", []string{tag})
+		require.Error(t, err, "tag %q must be rejected", tag)
+	}
+	// Two positionals are rejected.
+	_, _, err = validateGhInvocation("release create", []string{"v1.0.0", "v2.0.0"})
+	require.Error(t, err)
+	// Unknown flags are rejected.
+	_, _, err = validateGhInvocation("release create", []string{"v1.0.0", "--repo", "evil/repo"})
+	require.Error(t, err)
 }
 
 func TestValidateGhInvocation_CodeScanning(t *testing.T) {

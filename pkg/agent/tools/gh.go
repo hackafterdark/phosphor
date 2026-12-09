@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -49,7 +50,11 @@ type ghSpec struct {
 	// positional is true when the command may take a single numeric
 	// identifier (PR/issue number or run/workflow/job ID).
 	positional bool
-	tier       gitTier
+	// tagPositional is true when the command may take a single release
+	// tag as its positional argument (e.g. v1.2.3). Mutually exclusive
+	// with positional.
+	tagPositional bool
+	tier          gitTier
 	// apiPath, when set, marks the command as an API-backed operation:
 	// it runs through `gh api` with the endpoint pinned to the
 	// workspace repository via GH_REPO templating ({owner}/{repo}).
@@ -99,8 +104,26 @@ var ghSpecs = map[string]ghSpec{
 		tier:       gitTierLocal,
 	},
 	"release view": {
-		valueFlags: []string{"--json", "--jq"},
-		tier:       gitTierReadOnly,
+		valueFlags:    []string{"--json", "--jq"},
+		tagPositional: true,
+		tier:          gitTierReadOnly,
+	},
+	"release create": {
+		boolFlags:     []string{"--draft", "--prerelease", "--latest", "--generate-notes"},
+		valueFlags:    []string{"--title", "--notes", "--tag", "--target"},
+		tagPositional: true,
+		tier:          gitTierLocal,
+	},
+	"release edit": {
+		boolFlags:     []string{"--draft", "--prerelease", "--latest"},
+		valueFlags:    []string{"--title", "--notes", "--tag"},
+		tagPositional: true,
+		tier:          gitTierLocal,
+	},
+	"release delete": {
+		boolFlags:     []string{"--cleanup-tag", "--yes"},
+		tagPositional: true,
+		tier:          gitTierGated,
 	},
 	"pr checks": {
 		valueFlags: []string{"--json", "--jq"},
@@ -143,6 +166,12 @@ var ghSpecs = map[string]ghSpec{
 // ghNumberRe matches numeric identifiers: PR/issue numbers and the
 // longer run/workflow/job IDs (which reach 11+ digits and grow).
 var ghNumberRe = regexp.MustCompile(`^[0-9]{1,19}$`)
+
+// ghReleaseTagRe matches release tags: alphanumerics plus the tag-safe
+// punctuation git allows, bounded so a runaway value cannot flood argv.
+// Slashes are permitted (v/1.2 style tags); whitespace and shell
+// metacharacters are not, since argv is passed without a shell.
+var ghReleaseTagRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$`)
 
 // ghNeutralizedEnv returns the environment for every gh invocation: the
 // fully neutralized git environment (gh invokes git internally, e.g. for
@@ -206,9 +235,9 @@ func ghNeutralizedEnv(ghCfg config.ToolGh) []string {
 	return env
 }
 
-// ghWriteSecretGate scans the content arguments (--title/--body, and the
-// API-backed dismissed_comment field) of gh write operations with the
-// gitleaks ruleset and blocks the operation when a credential is
+// ghWriteSecretGate scans the content arguments (--title/--body/--notes,
+// and the API-backed dismissed_comment field) of gh write operations with
+// the gitleaks ruleset and blocks the operation when a credential is
 // detected. The error names the rule and finding count but never echoes
 // the secret itself.
 func ghWriteSecretGate(args []string, policy *Policy) error {
@@ -217,7 +246,7 @@ func ghWriteSecretGate(args []string, policy *Policy) error {
 		slog.Warn("Secret detector unavailable; skipping gh write gate", "error", err)
 		return nil
 	}
-	contentFlag := map[string]bool{"--title": true, "--body": true, "--comment": true}
+	contentFlag := map[string]bool{"--title": true, "--body": true, "--comment": true, "--notes": true}
 	for i := 0; i+1 < len(args); i++ {
 		// --comment carries dismissal text toward GitHub on API-backed
 		// subcommands (converted to dismissed_comment before the call).
@@ -381,7 +410,12 @@ func ghAPIFields(sub string, argvTail []string) []string {
 func validateGhInvocation(sub string, args []string) (argv []string, tier gitTier, err error) {
 	spec, ok := ghSpecs[sub]
 	if !ok {
-		return nil, 0, fmt.Errorf("subcommand %q is not allowed", sub)
+		allowed := make([]string, 0, len(ghSpecs))
+		for name := range ghSpecs {
+			allowed = append(allowed, name)
+		}
+		slices.Sort(allowed)
+		return nil, 0, fmt.Errorf("subcommand %q is not allowed; allowed subcommands: %s", sub, strings.Join(allowed, ", "))
 	}
 	boolFlags := make(map[string]bool, len(spec.boolFlags))
 	for _, f := range spec.boolFlags {
@@ -416,11 +450,16 @@ func validateGhInvocation(sub string, args []string) (argv []string, tier gitTie
 			}
 			continue
 		}
-		// Positional argument: at most one numeric identifier.
-		if !spec.positional || seenPositional {
+		// Positional argument: at most one numeric identifier or,
+		// for release commands, one release tag.
+		if (!spec.positional && !spec.tagPositional) || seenPositional {
 			return nil, 0, gitBoundaryErrorf("%s does not accept positional arguments", sub)
 		}
-		if !ghNumberRe.MatchString(a) {
+		if spec.tagPositional {
+			if !ghReleaseTagRe.MatchString(a) {
+				return nil, 0, fmt.Errorf("positional argument %q must be a release tag (e.g. v1.2.3)", a)
+			}
+		} else if !ghNumberRe.MatchString(a) {
 			return nil, 0, fmt.Errorf("positional argument %q must be a numeric identifier (PR/issue/run/workflow ID)", a)
 		}
 		argv = append(argv, a)

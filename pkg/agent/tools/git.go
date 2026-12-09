@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -156,6 +157,11 @@ var gitSpecs = map[string]gitSpec{
 		kind:      gitArgPath,
 		tier:      gitTierLocal,
 	},
+	"rm": {
+		boolFlags: []string{"--cached", "-r", "--recursive", "-q", "--quiet", "-f", "--force"},
+		kind:      gitArgPath,
+		tier:      gitTierLocal,
+	},
 	"commit": {
 		boolFlags:  []string{"-a"},
 		valueFlags: []string{"-m", "--message"},
@@ -281,7 +287,12 @@ func dropRepeatedSubcommand(sub string, args []string) []string {
 func validateGitInvocation(sub string, args []string, workingDir string) (argv []string, tier gitTier, err error) {
 	spec, ok := gitSpecs[sub]
 	if !ok {
-		return nil, 0, fmt.Errorf("subcommand %q is not allowed", sub)
+		allowed := make([]string, 0, len(gitSpecs))
+		for name := range gitSpecs {
+			allowed = append(allowed, name)
+		}
+		slices.Sort(allowed)
+		return nil, 0, fmt.Errorf("subcommand %q is not allowed; allowed subcommands: %s", sub, strings.Join(allowed, ", "))
 	}
 
 	switch spec.kind {
@@ -465,7 +476,7 @@ func validateGitRemoteArg(s string) error {
 	// plain refs. `git push` never uses these forms legitimately.
 	for _, tok := range []string{"@{", "..", "^", "*", "?", "["} {
 		if strings.Contains(s, tok) {
-			return fmt.Errorf("rev expression %q is not allowed in remote position; use a plain branch name or src:dst refspec", s)
+			return fmt.Errorf("rev expression %q is not allowed in remote position; use a plain branch name (e.g. \"main\") or a src:dst refspec (e.g. \"feature:topic\")", s)
 		}
 	}
 	return nil
@@ -477,6 +488,13 @@ func validateGitPath(workingDir, p string) error {
 	}
 	if strings.HasPrefix(p, "-") {
 		return fmt.Errorf("path %q looks like a flag", p)
+	}
+	// Git pathspec magic (`:(top)...`, `:(glob)...`, `:!exclude`) is
+	// resolved by git against the repository root, which can escape the
+	// workspace boundary the lexical check below enforces. Reject the
+	// magic prefix so mediated add/commit/clean/rm stay inside it.
+	if strings.HasPrefix(p, ":") {
+		return fmt.Errorf("path %q uses git pathspec magic; leading ':' is not allowed (use plain relative paths like \"file.txt\" or \"dir/\")", p)
 	}
 	abs := p
 	if !filepath.IsAbs(abs) {
@@ -855,7 +873,11 @@ func pushTouchesWorkflows(ctx context.Context, dir, source, def string) bool {
 	if _, code, err := gitExec(ctx, dir, 10*time.Second, "rev-parse", "--verify", "--quiet", base); err != nil || code != 0 {
 		base = def
 		if _, code, err := gitExec(ctx, dir, 10*time.Second, "rev-parse", "--verify", "--quiet", base); err != nil || code != 0 {
-			return false
+			// Fail closed: the base ref cannot be resolved, so the diff
+			// cannot attest the push is workflow-free. Treat it as
+			// workflow-touching and require explicit approval.
+			slog.Warn("Default branch base ref not resolvable; treating push as workflow-touching", "def", def)
+			return true
 		}
 	}
 	out, code, err := gitExec(ctx, dir, 10*time.Second, "diff", "--name-only", base+"..."+source, "--", ".github/workflows")

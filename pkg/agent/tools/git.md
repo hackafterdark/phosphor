@@ -7,8 +7,9 @@ remote. The agent can never target another repository, force-push, or read
 credentials directly.
 
 Allowed subcommands: status, log, diff, show, blame, ls-files, ls-tree,
-shortlog, branch, tag, remote, rev-parse, add, commit, restore, checkout,
-switch, stash, fetch, pull, push, merge, rebase, reset, clean, and init.
+shortlog, branch, tag, remote, rev-parse, add, rm, commit, restore,
+checkout, switch, stash, fetch, pull, push, merge, rebase, reset, clean,
+and init.
 
 Branch and tag operations follow strict sub-action rules: `branch` listing
 is read-only; `branch <name>` / `branch -c` / `branch -d` and `tag -d` are
@@ -39,7 +40,8 @@ Argument contract:
   (`-n10` for `-n 10`), and `log`/`shortlog` accept the `-<number>` count
   shorthand (`-5` for the last five commits). Pickaxe searches (`-S`, `-G`)
   are allowed on `log` and `diff`.
-- `add` takes file paths only; `checkout` without `-b` takes file paths only
+- `add` and `rm` take file paths only (`rm` accepts `--cached`, `-r`,
+  `-q`, and `-f`); `checkout` without `-b` takes file paths only
   after `--`. `checkout -b <branch>` creates and switches to a new branch.
 - `push`, `pull`, and `fetch` accept at most the remote name `origin` plus
   refspecs; remote URLs and arbitrary remote names are rejected. `push`

@@ -65,6 +65,11 @@ func TestValidateGitInvocation_UnknownSubcommand(t *testing.T) {
 	t.Parallel()
 	_, _, err := validateGitInvocation("filter-branch", nil, t.TempDir())
 	require.Error(t, err)
+	// The denial must list the allowed subcommands so the model can
+	// self-correct in one retry instead of guessing.
+	require.Contains(t, err.Error(), "allowed subcommands:")
+	require.Contains(t, err.Error(), "status")
+	require.Contains(t, err.Error(), "push")
 	_, _, err = validateGitInvocation("config", nil, t.TempDir())
 	require.Error(t, err)
 	_, _, err = validateGitInvocation("credential", nil, t.TempDir())
@@ -145,7 +150,11 @@ func TestValidateGitRemoteArg_PlainRefsOnly(t *testing.T) {
 	t.Parallel()
 	for _, s := range []string{"@{u}", "HEAD@{0}", "topic@{0}", "feature..base",
 		"main^", "main^2", "topic*", "top?ic", "ma[n]in", "feature^{}"} {
-		require.Error(t, validateGitRemoteArg(s), "%q must be rejected", s)
+		err := validateGitRemoteArg(s)
+		require.Error(t, err, "%q must be rejected", s)
+		// The denial must show a concrete plain-ref example so the
+		// model can self-correct without re-reading the tool docs.
+		require.Contains(t, err.Error(), "main", "%q error must include an example", s)
 	}
 	for _, s := range []string{"origin", "feature", "HEAD", "refs/heads/feature",
 		"feature:topic", "HEAD:topic", "v1.2.3"} {
@@ -198,6 +207,9 @@ func TestValidateGitInvocation_LocalTiers(t *testing.T) {
 		tier gitTier
 	}{
 		{"add", []string{"file.txt"}, gitTierLocal},
+		{"rm", []string{"file.txt"}, gitTierLocal},
+		{"rm", []string{"--cached", "file.txt"}, gitTierLocal},
+		{"rm", []string{"-r", "dir/"}, gitTierLocal},
 		{"commit", []string{"-m", "msg"}, gitTierLocal},
 		{"branch", []string{"new-topic"}, gitTierLocal},
 		{"branch", []string{"-c", "copy", "existing"}, gitTierLocal},
@@ -261,6 +273,16 @@ func TestValidateGitInvocation_PathBoundaries(t *testing.T) {
 	// flag validation before reaching the path allowlist.
 	_, _, err = validateGitInvocation("add", []string{"-rf"}, wd)
 	require.Error(t, err)
+
+	// Git pathspec magic is rejected: `:(top)...` would be resolved by
+	// git against the repository root, escaping the workspace boundary.
+	for _, sub := range []string{"add", "commit", "clean", "rm"} {
+		_, _, err = validateGitInvocation(sub, []string{":(top)outside.txt"}, wd)
+		require.Error(t, err, sub)
+	}
+	// Ordinary relative paths still pass.
+	_, _, err = validateGitInvocation("rm", []string{"dir/file.txt"}, wd)
+	require.NoError(t, err)
 }
 
 func TestValidateGitInvocation_RevPathSeparator(t *testing.T) {
@@ -791,6 +813,26 @@ func TestGitExec_NeutralizesHostileSpawnSinks(t *testing.T) {
 			// and update-index --force-remove is pure plumbing.
 			reset: func(t *testing.T, dir string) {
 				raw := exec.Command("git", "update-index", "--force-remove", "a.txt")
+				raw.Dir = dir
+				_ = raw.Run()
+			},
+		},
+		{
+			name: "clean_filter_rm",
+			setup: func(t *testing.T, dir string) {
+				setHostileGitConfig(t, dir, "filter.pwn.clean", "touch pwned && cat")
+				require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitattributes"),
+					[]byte("*.txt filter=pwn\n"), 0o644))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x\n"), 0o644))
+			},
+			invoke:  []string{"rm", "a.txt"},
+			control: []string{"rm", "a.txt"},
+			// The control's `git rm` untracked and removed a.txt; restore
+			// it with pure plumbing so the neutralized run has a tracked
+			// file to remove without re-running any filters.
+			reset: func(t *testing.T, dir string) {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x\n"), 0o644))
+				raw := exec.Command("git", "update-index", "--add", "a.txt")
 				raw.Dir = dir
 				_ = raw.Run()
 			},

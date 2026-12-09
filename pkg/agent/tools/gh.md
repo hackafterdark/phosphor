@@ -27,6 +27,15 @@ Allowed subcommands:
 - `issue view` (read-only; `--comments`, `--json`; optional issue number)
 - `issue comment` (`--body`, optional issue number)
 - `release view` (read-only; `--json`; optional tag, or omit to target the latest release)
+- `release create` (optional release tag positional, e.g. `v1.2.3`;
+  `--title`, `--notes`, `--tag`, `--target`, `--draft`, `--prerelease`,
+  `--latest`, `--generate-notes`; follows the normal permission policy)
+- `release edit` (optional release tag positional; `--title`, `--notes`,
+  `--tag`, `--draft`, `--prerelease`, `--latest`; follows the normal
+  permission policy)
+- `release delete` (release tag positional; `--cleanup-tag`, `--yes`;
+  always requires explicit approval and is denied in unattended/headless
+  runs unless the user has explicitly configured otherwise)
 - `code-scanning list` (read-only; `--state`, `--per-page`; internally pinned to the workspace repository's code-scanning alerts)
 - `code-scanning dismiss` (alert ID positional; `--reason` false-positive/won't-fix/used-in-tests/mitigated and `--comment` of at least 20 characters both required; follows the normal permission policy)
 
