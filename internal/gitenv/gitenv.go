@@ -635,7 +635,7 @@ func contains(xs []string, s string) bool {
 // Display-filter sinks (external diff, textconv) are force-disabled on
 // diff/log/show, and repo-defined clean/smudge/process filter drivers
 // are blanked via environment overrides so .gitattributes cannot spawn
-// code or rewrite content on add/commit/diff/log/show/checkout/status.
+// code or rewrite content on add/commit/diff/log/show/checkout/status/rm.
 // maxOutput caps captured bytes per stream; 0 means unbounded.
 func Run(ctx context.Context, dir string, timeout time.Duration, maxOutput int, args ...string) (string, int, error) {
 	if len(args) == 0 {
@@ -667,7 +667,7 @@ func Run(ctx context.Context, dir string, timeout time.Duration, maxOutput int, 
 	// --no-textconv flag on log.
 	var filterOverrides [][2]string
 	switch args[0] {
-	case "add", "commit", "diff", "log", "show", "checkout", "status":
+	case "add", "commit", "diff", "log", "show", "checkout", "status", "rm":
 		drivers, derr := drivers(ctx, dir)
 		if derr != nil {
 			return "", 0, fmt.Errorf("gitenv: refusing %s: filter driver enumeration failed: %w", args[0], derr)

@@ -489,6 +489,13 @@ func validateGitPath(workingDir, p string) error {
 	if strings.HasPrefix(p, "-") {
 		return fmt.Errorf("path %q looks like a flag", p)
 	}
+	// Git pathspec magic (`:(top)...`, `:(glob)...`, `:!exclude`) is
+	// resolved by git against the repository root, which can escape the
+	// workspace boundary the lexical check below enforces. Reject the
+	// magic prefix so mediated add/commit/clean/rm stay inside it.
+	if strings.HasPrefix(p, ":") {
+		return fmt.Errorf("path %q uses git pathspec magic; leading ':' is not allowed (use plain relative paths like \"file.txt\" or \"dir/\")", p)
+	}
 	abs := p
 	if !filepath.IsAbs(abs) {
 		abs = filepath.Join(workingDir, p)
@@ -866,7 +873,11 @@ func pushTouchesWorkflows(ctx context.Context, dir, source, def string) bool {
 	if _, code, err := gitExec(ctx, dir, 10*time.Second, "rev-parse", "--verify", "--quiet", base); err != nil || code != 0 {
 		base = def
 		if _, code, err := gitExec(ctx, dir, 10*time.Second, "rev-parse", "--verify", "--quiet", base); err != nil || code != 0 {
-			return false
+			// Fail closed: the base ref cannot be resolved, so the diff
+			// cannot attest the push is workflow-free. Treat it as
+			// workflow-touching and require explicit approval.
+			slog.Warn("Default branch base ref not resolvable; treating push as workflow-touching", "def", def)
+			return true
 		}
 	}
 	out, code, err := gitExec(ctx, dir, 10*time.Second, "diff", "--name-only", base+"..."+source, "--", ".github/workflows")

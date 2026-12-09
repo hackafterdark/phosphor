@@ -273,6 +273,16 @@ func TestValidateGitInvocation_PathBoundaries(t *testing.T) {
 	// flag validation before reaching the path allowlist.
 	_, _, err = validateGitInvocation("add", []string{"-rf"}, wd)
 	require.Error(t, err)
+
+	// Git pathspec magic is rejected: `:(top)...` would be resolved by
+	// git against the repository root, escaping the workspace boundary.
+	for _, sub := range []string{"add", "commit", "clean", "rm"} {
+		_, _, err = validateGitInvocation(sub, []string{":(top)outside.txt"}, wd)
+		require.Error(t, err, sub)
+	}
+	// Ordinary relative paths still pass.
+	_, _, err = validateGitInvocation("rm", []string{"dir/file.txt"}, wd)
+	require.NoError(t, err)
 }
 
 func TestValidateGitInvocation_RevPathSeparator(t *testing.T) {
@@ -803,6 +813,26 @@ func TestGitExec_NeutralizesHostileSpawnSinks(t *testing.T) {
 			// and update-index --force-remove is pure plumbing.
 			reset: func(t *testing.T, dir string) {
 				raw := exec.Command("git", "update-index", "--force-remove", "a.txt")
+				raw.Dir = dir
+				_ = raw.Run()
+			},
+		},
+		{
+			name: "clean_filter_rm",
+			setup: func(t *testing.T, dir string) {
+				setHostileGitConfig(t, dir, "filter.pwn.clean", "touch pwned && cat")
+				require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitattributes"),
+					[]byte("*.txt filter=pwn\n"), 0o644))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x\n"), 0o644))
+			},
+			invoke:  []string{"rm", "a.txt"},
+			control: []string{"rm", "a.txt"},
+			// The control's `git rm` untracked and removed a.txt; restore
+			// it with pure plumbing so the neutralized run has a tracked
+			// file to remove without re-running any filters.
+			reset: func(t *testing.T, dir string) {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x\n"), 0o644))
+				raw := exec.Command("git", "update-index", "--add", "a.txt")
 				raw.Dir = dir
 				_ = raw.Run()
 			},

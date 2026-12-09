@@ -133,6 +133,12 @@ func TestGhWriteSecretGate(t *testing.T) {
 	err = ghWriteSecretGate([]string{"--title", "aws_secret_access_key = " + secret}, nil)
 	require.Error(t, err)
 
+	// Release notes are scanned like titles and bodies.
+	err = ghWriteSecretGate([]string{"--tag", "v1.2.3", "--notes", "aws_secret_access_key = " + secret}, nil)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "--notes")
+	require.NotContains(t, err.Error(), secret)
+
 	// Clean content passes.
 	require.NoError(t, ghWriteSecretGate([]string{"--title", "sync", "--body", "updated the widget"}, nil))
 	require.NoError(t, ghWriteSecretGate(nil, nil))

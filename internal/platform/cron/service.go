@@ -361,6 +361,17 @@ func (s *Service) runJob(ctx context.Context, jobName string, job *Job) {
 		wasNonInteractive := appInst.Permissions.IsNonInteractive()
 		appInst.Permissions.SetNonInteractive(true)
 		defer appInst.Permissions.SetNonInteractive(wasNonInteractive)
+
+		// The permission service snapshots the skip flag at construction,
+		// so the config override above alone would not auto-approve
+		// prompts during the job. Sync the service so unattended runs
+		// actually get YOLO behavior (local-tier commands auto-approve)
+		// instead of failing closed on every prompt. SetSkipRequests is
+		// a no-op when security.disable_yolo is pinned, which is already
+		// handled by the early return above.
+		wasSkip := appInst.Permissions.SkipRequests()
+		appInst.Permissions.SetSkipRequests(true)
+		defer appInst.Permissions.SetSkipRequests(wasSkip)
 	}
 
 	// Send the prompt to the agent.

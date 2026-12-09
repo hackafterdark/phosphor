@@ -235,9 +235,9 @@ func ghNeutralizedEnv(ghCfg config.ToolGh) []string {
 	return env
 }
 
-// ghWriteSecretGate scans the content arguments (--title/--body, and the
-// API-backed dismissed_comment field) of gh write operations with the
-// gitleaks ruleset and blocks the operation when a credential is
+// ghWriteSecretGate scans the content arguments (--title/--body/--notes,
+// and the API-backed dismissed_comment field) of gh write operations with
+// the gitleaks ruleset and blocks the operation when a credential is
 // detected. The error names the rule and finding count but never echoes
 // the secret itself.
 func ghWriteSecretGate(args []string, policy *Policy) error {
@@ -246,7 +246,7 @@ func ghWriteSecretGate(args []string, policy *Policy) error {
 		slog.Warn("Secret detector unavailable; skipping gh write gate", "error", err)
 		return nil
 	}
-	contentFlag := map[string]bool{"--title": true, "--body": true, "--comment": true}
+	contentFlag := map[string]bool{"--title": true, "--body": true, "--comment": true, "--notes": true}
 	for i := 0; i+1 < len(args); i++ {
 		// --comment carries dismissal text toward GitHub on API-backed
 		// subcommands (converted to dismissed_comment before the call).

@@ -228,19 +228,26 @@ careful with this feature — it disables every permission gate for the session.
 ## Unattended Mode at a Glance
 
 Unattended runs — `--yolo` sessions, cron/scheduled jobs, and headless
-clients — force YOLO for all consent decisions: there is no human to answer
-prompts, so every consent-layer prompt auto-approves. This section
-consolidates what that means in practice and which knobs change the
-outcome.
+clients — have no human to answer prompts, so consent decisions are resolved
+without one. This section consolidates what that means in practice and which
+knobs change the outcome.
+
+Note that the run modes differ: an interactive `--yolo` session still has a
+UI attached, so consent prompts (including gated-tier approvals) can be shown
+and answered by a human. Cron jobs force YOLO and run fully unattended.
+Headless runs (`phosphor run`) default `--yolo` to false: their
+non-interactive permission service **denies** any prompt that is not
+pre-granted by an allow-list or another persistent grant, so headless work
+needs an explicit grant or `--yolo` to approve permissions.
 
 ### What runs without a human
 
 | Layer | Behavior unattended |
 |-------|---------------------|
-| Consent prompts (tools, commands, session grants) | Auto-approved (YOLO is forced) |
+| Consent prompts (tools, commands, session grants) | Auto-approved in cron jobs (YOLO is forced); interactive `--yolo` sessions prompt and can be answered by a human; headless runs deny unless pre-granted |
 | Read-only tool tier (e.g. `git status`, `gh pr view`) | Runs, no prompt needed anyway |
-| Local tool tier (e.g. `git add`, `git commit`, `gh pr create`, `gh release create/edit`) | Runs under the normal permission policy, auto-approved by YOLO |
-| Gated tool tier (e.g. `git pull`, `git merge`, `git rebase`, `git reset --hard`, `git clean`, `gh pr checkout`, `gh release delete`) | **Denied** — gated operations require explicit human approval and fail closed with no one to ask |
+| Local tool tier (e.g. `git add`, `git commit`, `gh pr create`, `gh release create/edit`) | Runs under the normal permission policy: auto-approved in cron jobs and `--yolo` sessions; denied in headless runs without a pre-grant |
+| Gated tool tier (e.g. `git pull`, `git merge`, `git rebase`, `git reset --hard`, `git clean`, `gh pr checkout`, `gh release delete`) | **Denied** in runs without a permission responder — gated operations require explicit human approval and fail closed when no one can be asked. Interactive `--yolo` sessions still show the prompt and a human can approve it. |
 | Sandbox escalation ("run outside the sandbox") | **Denied** (fails closed) unless pre-granted via `tools.bash.auto_escalate_commands` |
 
 The gated tier is the mechanism that keeps destructive operations out of
@@ -255,8 +262,8 @@ for the full tier tables.
 |------|--------|
 | `tools.git.push_policy: "feature_branches"` | Unattended runs may push non-default branches without prompting. Default-branch pushes, `.github/workflows/` pushes, and secret-gate hits stay gated regardless. Operator-floored: workspace config can only tighten. |
 | `tools.bash.auto_escalate_commands` | Pre-grants unsandboxed execution for listed commands, removing the escalation prompt (the one prompt no consent shortcut bypasses). Matters doubly for scheduled work, where a denial fails closed. |
-| `permissions.allowed_tools` / `permissions.allow_commands` | Persistent, argument-scoped allow-lists. Redundant under forced YOLO, but they carry into headless runs where session grants do not. |
-| `security.disable_yolo` | Operator pin: YOLO cannot be enabled at all, so unattended runs prompt-and-deny rather than auto-approve. Use when unattended work must stay maximally conservative. |
+| `permissions.allowed_tools` / `permissions.allow_commands` | Persistent allow-lists. `allowed_tools` matches a tool name or tool-and-action (e.g. `["bash"]` bypasses consent for every bash command) without restricting arguments; `allow_commands` is the argument-scoped list for shell commands. Redundant under forced YOLO, but they carry into headless runs where session grants do not. |
+| `security.disable_yolo` | Operator pin: YOLO cannot be enabled at all. Cron jobs are skipped entirely — the service returns before creating a session, so scheduled work does not run rather than running with prompts denied. Use when unattended work must stay maximally conservative. |
 | `options.disabled_tools` | Removes tools entirely; the agent never sees them, unattended or not. |
 | `tools.bash.banned_commands` | Hard-denial list enforced at the shell layer regardless of consent mode. |
 | `agents.<name>.allowed_tools` | Per-agent tool allow-list, applied in every mode including cron jobs. |
@@ -265,9 +272,14 @@ for the full tier tables.
 
 Consent mode never relaxes the enforcement layer (see
 [Consent vs. Enforcement](#the-projects-position-consent-vs-enforcement)
-above): the kernel sandbox, workspace path confinement, banned-command
-checks, secret gates, and egress policy evaluate every command on their own
-terms in unattended runs exactly as they do interactively.
+above): unattended runs preserve the controls that are configured, rather
+than changing which checks apply. Workspace path confinement, banned-command
+checks, and secret gates evaluate every command on their own terms in
+unattended runs exactly as they do interactively. The kernel sandbox applies
+when `sandbox_mode` is `workspace` or `strict` (it is disabled with
+`sandbox_mode: "off"`, and pre-granted escalation commands run unsandboxed),
+and egress policy applies when egress hardening is enabled (it is off by
+default).
 
 ---
 
