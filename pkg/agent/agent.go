@@ -144,6 +144,13 @@ type SessionAgentCall struct {
 	// paths treat as covered by any present mark, preserving the
 	// pre-sequence behavior.
 	acceptSeq uint64
+	// internalContinuation marks a call that the Run itself re-queued as
+	// a continuation of its own turn (currently only the post-summary
+	// resume), rather than a prompt a user dispatched. Such a call is
+	// not an accepted user prompt, so a session cancel mark recorded for
+	// user prompts must not drop it: the drain paths keep these
+	// unconditionally.
+	internalContinuation bool
 }
 
 type SessionAgent interface {
@@ -633,6 +640,31 @@ func (a *sessionAgent) canceledBySeq(sessionID string, seq uint64) bool {
 		return false
 	}
 	return seq == 0 || seq <= mark
+}
+
+// partitionCanceledQueue splits a session's queued calls against a cancel
+// high-water mark. Internal continuations (Run-created resumes such as the
+// post-summary continuation) are never user-accepted prompts, so a mark
+// recorded for user prompts must not drop them: they are always kept.
+// Tracked calls at or below the mark, and untracked ones (acceptSeq 0),
+// are covered by the cancel and dropped; any drop that carries a RunID is
+// returned in canceledRunIDDrops so the caller can publish its terminal
+// cancelled RunComplete. Calls above the mark survive.
+func partitionCanceledQueue(queued []SessionAgentCall, mark uint64) (kept, canceledRunIDDrops []SessionAgentCall) {
+	for _, q := range queued {
+		if q.internalContinuation {
+			kept = append(kept, q)
+			continue
+		}
+		if q.acceptSeq == 0 || q.acceptSeq <= mark {
+			if q.RunID != "" {
+				canceledRunIDDrops = append(canceledRunIDDrops, q)
+			}
+			continue
+		}
+		kept = append(kept, q)
+	}
+	return kept, canceledRunIDDrops
 }
 
 // persistCanceledTurn writes the user/assistant records for a turn that
@@ -2152,16 +2184,34 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 
 	if shouldSummarize {
 		a.activeRequests.Del(call.SessionID)
+		// Summarize is best-effort compaction. A failure here — including
+		// an Escape that races the summary and cancels genCtx — must not
+		// abort the turn: the stream already finished and the transcript
+		// is persisted. Log it and fall through so the post-turn seam, the
+		// finished notification, and the queue drain still run. The old
+		// early-return orphaned any queued follow-ups and skipped
+		// finishTurn/notify entirely.
 		if summarizeErr := a.Summarize(genCtx, call.SessionID, call.ProviderOptions); summarizeErr != nil {
-			return nil, summarizeErr
+			slog.Error("Failed to auto-summarize after context threshold reached", "error", summarizeErr)
 		}
-		// If the agent wasn't done...
-		if len(currentAssistant.ToolCalls()) > 0 {
+		// Resume only when the turn was cut off mid-task. A clean
+		// end-of-turn (FinishReasonEndTurn) means the agent already
+		// produced its final answer, so there is nothing to resume and
+		// re-queuing would just feed it a misleading "you were
+		// interrupted" prompt. Any other finish (ToolUse, MaxTokens, or a
+		// missing finish part from a hard cutoff) means the agent was
+		// still working when the context limit stopped it.
+		if currentAssistant != nil && currentAssistant.FinishReason() != message.FinishReasonEndTurn {
 			existing, ok := a.messageQueue.Get(call.SessionID)
 			if !ok {
 				existing = []SessionAgentCall{}
 			}
 			call.Prompt = fmt.Sprintf("The previous session was interrupted because it got too long, the initial user request was: `%s`", call.Prompt)
+			// Mark this as a Run-created continuation so a stale cancel
+			// mark recorded for user prompts cannot drop it (it carries
+			// acceptSeq 0, which the drain filter would otherwise treat
+			// as covered by any present mark).
+			call.internalContinuation = true
 			existing = append(existing, call)
 			a.messageQueue.Set(call.SessionID, existing)
 		}
@@ -2207,20 +2257,10 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 	if mark, ok := a.cancelMark.Get(call.SessionID); ok && mark > 0 && len(queuedMessages) > 0 {
 		// A cancel was recorded for this session (e.g. it arrived while
 		// this run was active and follow-ups had been queued). Drop the
-		// queued prompts it covers (accept sequence at or below the
-		// mark, or untracked); keep any queued after the cancel (higher
-		// sequence) so they still run.
-		var kept []SessionAgentCall
-		var canceledRunIDDrops []SessionAgentCall
-		for _, q := range queuedMessages {
-			if q.acceptSeq == 0 || q.acceptSeq <= mark {
-				if q.RunID != "" {
-					canceledRunIDDrops = append(canceledRunIDDrops, q)
-				}
-				continue
-			}
-			kept = append(kept, q)
-		}
+		// queued prompts it covers and keep any queued after the cancel
+		// so they still run. See partitionCanceledQueue for the exact
+		// rules (internal continuations are always kept).
+		kept, canceledRunIDDrops := partitionCanceledQueue(queuedMessages, mark)
 		queuedMessages = kept
 		a.messageQueue.Set(call.SessionID, kept)
 		// A dropped prompt carrying a RunID must still publish its
@@ -3351,18 +3391,15 @@ func (a *sessionAgent) Cancel(sessionID string) {
 	mu.Lock()
 	defer mu.Unlock()
 
-	// Cancel regular requests. Don't use Take() here - we need the entry to
+	// Cancel the active request. Don't use Take() here - we need the entry to
 	// remain in activeRequests so IsBusy() returns true until the goroutine
 	// fully completes (including error handling that may access the DB).
-	// The defer in processRequest will clean up the entry.
+	// The defer in processRequest will clean up the entry. This also covers
+	// an in-flight Summarize: it registers its cancel func under the bare
+	// sessionID (see Summarize), so there is no separate "-summarize" key to
+	// look up here.
 	if cancel, ok := a.activeRequests.Get(sessionID); ok && cancel != nil {
 		slog.Debug("Request cancellation initiated", "session_id", sessionID)
-		cancel()
-	}
-
-	// Also check for summarize requests.
-	if cancel, ok := a.activeRequests.Get(sessionID + "-summarize"); ok && cancel != nil {
-		slog.Debug("Summarize cancellation initiated", "session_id", sessionID)
 		cancel()
 	}
 
