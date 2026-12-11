@@ -106,8 +106,14 @@ func TestUpdate_DebouncesTextDeltas(t *testing.T) {
 		Role: Assistant,
 	})
 	require.NoError(t, err)
-	// Drop the CreatedEvent emitted by Create.
-	time.Sleep(5 * time.Millisecond)
+	// Wait for the CreatedEvent emitted by Create to actually be delivered
+	// to the collector, then drop it. A fixed sleep races slow CI runners:
+	// if the event has not been read within the sleep window the reset
+	// clears an empty slice and the CreatedEvent lands afterwards, failing
+	// the "no events before debounce" assertion below.
+	require.Eventually(t, func() bool {
+		return len(collector.snapshot()) >= 1
+	}, time.Second, 5*time.Millisecond)
 	collector.reset()
 
 	// Push 5 deltas inside a single debounce window.
@@ -147,7 +153,9 @@ func TestUpdate_TerminalUpdatesFlushSynchronously(t *testing.T) {
 
 	msg, err := svc.Create(t.Context(), sessionID, CreateMessageParams{Role: Assistant})
 	require.NoError(t, err)
-	time.Sleep(5 * time.Millisecond)
+	require.Eventually(t, func() bool {
+		return len(collector.snapshot()) >= 1
+	}, time.Second, 5*time.Millisecond)
 	collector.reset()
 
 	// AddFinish makes the message terminal; Update must flush
