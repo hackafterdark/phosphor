@@ -442,6 +442,38 @@ func TestValidateGitInvocation_LogFormattingFlags(t *testing.T) {
 	}
 }
 
+// TestValidateGitInvocation_ValueFlagNormalization pins that separated
+// long-form value flags (--flag value) are normalized to attached form
+// (--flag=value) in the emitted argv, while short flags (-n 5) stay
+// separated. This ensures the value is unambiguously bound to the flag
+// and cannot be reinterpreted as a separate option or revision.
+func TestValidateGitInvocation_ValueFlagNormalization(t *testing.T) {
+	t.Parallel()
+	wd := t.TempDir()
+	// Separated long-form flags normalize to attached form.
+	argv, _, err := validateGitInvocation("log", []string{"--pretty", "full"}, wd)
+	require.NoError(t, err)
+	require.Equal(t, []string{"log", "--pretty=full"}, argv)
+
+	argv, _, err = validateGitInvocation("log", []string{"--format", "%h %s"}, wd)
+	require.NoError(t, err)
+	require.Equal(t, []string{"log", "--format=%h %s"}, argv)
+
+	argv, _, err = validateGitInvocation("log", []string{"--date", "short"}, wd)
+	require.NoError(t, err)
+	require.Equal(t, []string{"log", "--date=short"}, argv)
+
+	// Already-attached form passes through unchanged.
+	argv, _, err = validateGitInvocation("log", []string{"--pretty=oneline"}, wd)
+	require.NoError(t, err)
+	require.Equal(t, []string{"log", "--pretty=oneline"}, argv)
+
+	// Short flags stay as separate argv entries.
+	argv, _, err = validateGitInvocation("log", []string{"-n", "5"}, wd)
+	require.NoError(t, err)
+	require.Equal(t, []string{"log", "-n", "5"}, argv)
+}
+
 // TestValidateGitInvocation_TagListingFlags pins that tag listing is
 // recognized via -l/--list and --sort, and stays read-only. Creation and
 // deletion keep their existing behavior.

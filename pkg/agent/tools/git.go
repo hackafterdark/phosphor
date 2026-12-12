@@ -355,12 +355,19 @@ func validateGitInvocation(sub string, args []string, workingDir string) (argv [
 			switch {
 			case boolFlags[a]:
 				argv = append(argv, a)
-			case valueFlags[a]:
-				if i+1 >= len(args) {
-					return nil, 0, fmt.Errorf("flag %q requires a value", a)
-				}
+		case valueFlags[a]:
+			if i+1 >= len(args) {
+				return nil, 0, fmt.Errorf("flag %q requires a value", a)
+			}
+			if strings.HasPrefix(a, "--") {
+				// Normalize separated long-form value flags to
+				// attached form (--flag=value) so the value is
+				// unambiguously bound to the flag.
+				argv = append(argv, a+"="+args[i+1])
+			} else {
 				argv = append(argv, a, args[i+1])
-				i++
+			}
+			i++
 			default:
 				return nil, 0, fmt.Errorf("flag %q is not allowed for %s", a, sub)
 			}
