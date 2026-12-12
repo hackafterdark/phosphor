@@ -53,6 +53,10 @@ var SlashCommands = []SlashCommand{
 		Description: "Inspect and manage the memory vault (bare opens the status dialog; review, sources, fsck, budget, policy, key)",
 		Arguments:   []string{"[review|sources|fsck|budget|policy|key|pin|unpin|demote|dispute|retire|cite]"},
 	},
+	{
+		Name:        "update",
+		Description: "Check for and install a phosphor update",
+	},
 }
 
 // GetSlashCommands returns all registered slash commands.

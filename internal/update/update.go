@@ -7,13 +7,17 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 )
 
 const (
-	githubApiUrl = "https://api.github.com/repos/charmbracelet/phosphor/releases/latest"
-	userAgent    = "phosphor/1.0"
+	// githubApiUrl is the GitHub API endpoint for the latest release of the
+	// official phosphor repository. This is the single source of truth for
+	// both the "is there a newer version" check and the install flow.
+	githubApiUrl = "https://api.github.com/repos/hackafterdark/phosphor/releases/latest"
+	userAgent    = "phosphor-updater/1.0"
 )
 
 // Default is the default [Client].
@@ -24,6 +28,10 @@ type Info struct {
 	Current string
 	Latest  string
 	URL     string
+	// Asset is the release asset matching the current platform. It is nil
+	// when the check only fetched release metadata (e.g. an older client or
+	// a platform with no published asset).
+	Asset *Asset
 }
 
 // Matches a version string like:
@@ -69,13 +77,69 @@ func Check(ctx context.Context, current string, client Client) (Info, error) {
 	info.Latest = strings.TrimPrefix(release.TagName, "v")
 	info.Current = strings.TrimPrefix(info.Current, "v")
 	info.URL = release.HTMLURL
+	info.Asset = release.AssetForPlatform()
 	return info, nil
 }
 
 // Release represents a GitHub release.
 type Release struct {
-	TagName string `json:"tag_name"`
-	HTMLURL string `json:"html_url"`
+	TagName string  `json:"tag_name"`
+	HTMLURL string  `json:"html_url"`
+	Assets  []Asset `json:"assets"`
+}
+
+// Asset represents a single release asset (a downloadable file).
+type Asset struct {
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+	// Digest is the checksum GitHub computed for the asset, in the form
+	// "sha256:<hex>". It lets us verify integrity without downloading the
+	// separate .sha256 file.
+	Digest string `json:"digest"`
+	Size   int64  `json:"size"`
+}
+
+// AssetForPlatform returns the release asset that matches the current
+// GOOS/GOARCH, or nil when no asset matches. The naming scheme is defined by
+// .github/workflows/release.yml:
+//
+//	phosphor-<goos>-<goarch>[-lite][.exe]
+//
+// The only "-lite" variant today is linux/arm64 (pure Go, no tree-sitter).
+func (r *Release) AssetForPlatform() *Asset {
+	want := AssetNameForPlatform()
+	if want == "" {
+		return nil
+	}
+	for i := range r.Assets {
+		if r.Assets[i].Name == want {
+			a := r.Assets[i]
+			return &a
+		}
+	}
+	return nil
+}
+
+// AssetNameForPlatform returns the expected release asset name for the current
+// GOOS/GOARCH. Returns an empty string when the platform has no published
+// asset.
+func AssetNameForPlatform() string {
+	goos := runtime.GOOS
+	goarch := runtime.GOARCH
+
+	switch {
+	case goos == "linux" && goarch == "amd64":
+		return "phosphor-linux-amd64"
+	case goos == "linux" && goarch == "arm64":
+		// linux/arm64 ships without cgo (tree-sitter), suffixed "-lite".
+		return "phosphor-linux-arm64-lite"
+	case goos == "darwin" && goarch == "arm64":
+		return "phosphor-darwin-arm64"
+	case goos == "windows" && goarch == "amd64":
+		return "phosphor-windows-amd64.exe"
+	default:
+		return ""
+	}
 }
 
 // Client is a client that can get the latest release.

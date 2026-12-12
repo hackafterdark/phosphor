@@ -50,6 +50,7 @@ import (
 	"github.com/hackafterdark/phosphor/internal/ui/notification"
 	"github.com/hackafterdark/phosphor/internal/ui/styles"
 	"github.com/hackafterdark/phosphor/internal/ui/util"
+	"github.com/hackafterdark/phosphor/internal/update"
 	"github.com/hackafterdark/phosphor/internal/version"
 	"github.com/hackafterdark/phosphor/internal/workspace"
 	"github.com/hackafterdark/phosphor/internal/workspaceindex"
@@ -2283,6 +2284,18 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 		}
 		cmds = append(cmds, m.initializeProject())
 		m.dialog.CloseDialog(dialog.CommandsID)
+
+	case dialog.ActionCheckUpdates:
+		m.dialog.CloseDialog(dialog.CommandsID)
+		cmds = append(cmds, func() tea.Msg {
+			result, err := update.Run(context.Background(), version.Version, update.RunOptions{
+				Mode: update.ModeAuto,
+			})
+			if err != nil {
+				return util.NewErrorMsg(err)
+			}
+			return util.NewInfoMsg(result.Detail)
+		})
 
 	case dialog.ActionSelectModel:
 		if cmd := m.handleSelectModel(msg); cmd != nil {
@@ -4537,6 +4550,7 @@ func (m *UI) registerSlashCommands() {
 		"stats":   m.handleStatsSlashCommand,
 		"learn":   m.handleLearnSlashCommand,
 		"quit":    m.handleQuitSlashCommand,
+		"update":  m.handleUpdateSlashCommand,
 	}
 	m.slashHandlers["pin"] = m.handlePinSlashCommand
 	if agent.StructuralSearchAvailable {
@@ -4666,6 +4680,22 @@ func (m *UI) handleQuitSlashCommand(args []string) tea.Cmd {
 		m.dialog.OpenDialog(dialog.NewQuit(m.com))
 	}
 	return func() tea.Msg { return nil }
+}
+
+// handleUpdateSlashCommand handles the "/update" slash command. It runs the
+// same auto update flow as the "Check for Updates" command-menu item: check
+// for the latest release, then rebuild (dev builds) or download (release
+// builds) and swap the binary in the background.
+func (m *UI) handleUpdateSlashCommand(args []string) tea.Cmd {
+	return func() tea.Msg {
+		result, err := update.Run(context.Background(), version.Version, update.RunOptions{
+			Mode: update.ModeAuto,
+		})
+		if err != nil {
+			return util.NewErrorMsg(err)
+		}
+		return util.NewInfoMsg(result.Detail)
+	}
 }
 
 // handlePinSlashCommand handles the "/pin" slash command.

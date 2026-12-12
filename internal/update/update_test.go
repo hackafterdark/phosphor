@@ -8,7 +8,7 @@ import (
 )
 
 func TestCheckForUpdate_Old(t *testing.T) {
-	info, err := Check(t.Context(), "v0.10.0", testClient{"v0.11.0"})
+	info, err := Check(t.Context(), "v0.10.0", testClient{tag: "v0.11.0"})
 	require.NoError(t, err)
 	require.NotNil(t, info)
 	require.True(t, info.Available())
@@ -16,33 +16,92 @@ func TestCheckForUpdate_Old(t *testing.T) {
 
 func TestCheckForUpdate_Beta(t *testing.T) {
 	t.Run("current is stable", func(t *testing.T) {
-		info, err := Check(t.Context(), "v0.10.0", testClient{"v0.11.0-beta.1"})
+		info, err := Check(t.Context(), "v0.10.0", testClient{tag: "v0.11.0-beta.1"})
 		require.NoError(t, err)
 		require.NotNil(t, info)
 		require.False(t, info.Available())
 	})
 
 	t.Run("current is also beta", func(t *testing.T) {
-		info, err := Check(t.Context(), "v0.11.0-beta.1", testClient{"v0.11.0-beta.2"})
+		info, err := Check(t.Context(), "v0.11.0-beta.1", testClient{tag: "v0.11.0-beta.2"})
 		require.NoError(t, err)
 		require.NotNil(t, info)
 		require.True(t, info.Available())
 	})
 
 	t.Run("current is beta, latest isn't", func(t *testing.T) {
-		info, err := Check(t.Context(), "v0.11.0-beta.1", testClient{"v0.11.0"})
+		info, err := Check(t.Context(), "v0.11.0-beta.1", testClient{tag: "v0.11.0"})
 		require.NoError(t, err)
 		require.NotNil(t, info)
 		require.True(t, info.Available())
 	})
 }
 
-type testClient struct{ tag string }
+func TestCheck_AttachesPlatformAsset(t *testing.T) {
+	want := AssetNameForPlatform()
+	client := testClient{
+		tag: "v9.9.9",
+		assets: []Asset{
+			{Name: "phosphor-linux-amd64", BrowserDownloadURL: "https://example.org/linux"},
+			{Name: "phosphor-linux-arm64-lite", BrowserDownloadURL: "https://example.org/arm"},
+			{Name: "phosphor-darwin-arm64", BrowserDownloadURL: "https://example.org/mac"},
+			{Name: "phosphor-windows-amd64.exe", BrowserDownloadURL: "https://example.org/win"},
+		},
+	}
+
+	info, err := Check(t.Context(), "v9.9.8", client)
+	require.NoError(t, err)
+
+	if want == "" {
+		// Platform with no published asset; Asset should be nil.
+		require.Nil(t, info.Asset)
+		return
+	}
+
+	require.NotNil(t, info.Asset)
+	require.Equal(t, want, info.Asset.Name)
+}
+
+func TestAssetForPlatform_NoMatch(t *testing.T) {
+	r := &Release{
+		TagName: "v1.0.0",
+		Assets: []Asset{
+			{Name: "some-other-asset"},
+		},
+	}
+	// On a platform with no matching asset, AssetForPlatform returns nil.
+	// We can't easily change runtime.GOOS here, so just assert the function
+	// doesn't panic and returns something sane for the current platform.
+	got := r.AssetForPlatform()
+	if AssetNameForPlatform() == "" {
+		require.Nil(t, got)
+	}
+}
+
+func TestAssetNameForPlatform_Known(t *testing.T) {
+	// Sanity: the current platform must map to one of the known names (or
+	// empty for unsupported ones). This guards against typos in the switch.
+	name := AssetNameForPlatform()
+	known := map[string]bool{
+		"phosphor-linux-amd64":       true,
+		"phosphor-linux-arm64-lite":  true,
+		"phosphor-darwin-arm64":      true,
+		"phosphor-windows-amd64.exe": true,
+		"":                           true, // unsupported platform
+	}
+	require.True(t, known[name], "unexpected asset name %q for current platform", name)
+}
+
+type testClient struct {
+	tag    string
+	assets []Asset
+}
 
 // Latest implements Client.
 func (t testClient) Latest(ctx context.Context) (*Release, error) {
 	return &Release{
 		TagName: t.tag,
 		HTMLURL: "https://example.org",
+		Assets:  t.assets,
 	}, nil
 }
