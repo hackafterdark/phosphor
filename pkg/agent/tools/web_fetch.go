@@ -550,7 +550,7 @@ func NewWebFetchTool(workingDir string, cfg *config.Config, allowFn func(ctx con
 			span.SetAttributes(
 				attribute.String("gen_ai.tool.name", WebFetchToolName),
 				attribute.String("gen_ai.tool.call.id", call.ID),
-				attribute.String("gen_ai.tool.call.arguments", call.Input),
+				attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(call.Input)),
 			)
 			if params.URL == "" {
 				return fantasy.NewTextErrorResponse("url is required"), nil

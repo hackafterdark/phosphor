@@ -338,3 +338,12 @@ func RedactSecretsForWire(text string, pol *Policy) string {
 	text = secrets.Scrub(text)
 	return redactSecrets(text, pol)
 }
+
+// RedactTraceArg returns a secret-scrubbed copy of a raw tool-call input string
+// for use as an OTel trace attribute value. Trace spans can be exported to a
+// remote collector, a wider audience than the local transcript, so credential
+// values must never ride along in attributes. Scrubbing is always on and
+// independent of the read-path toggle; the built-in secure defaults are used.
+func RedactTraceArg(raw string) string {
+	return RedactSecretsForWire(raw, nil)
+}

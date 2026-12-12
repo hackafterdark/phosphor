@@ -83,7 +83,7 @@ func NewLsTool(permissions permission.Service, workingDir string, lsConfig confi
 			span.SetAttributes(
 				attribute.String("gen_ai.tool.name", LSToolName),
 				attribute.String("gen_ai.tool.call.id", call.ID),
-				attribute.String("gen_ai.tool.call.arguments", call.Input),
+				attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(call.Input)),
 			)
 			searchPath, err := fsext.Expand(cmp.Or(params.Path, workingDir))
 			if err != nil {

@@ -69,7 +69,7 @@ func NewSourcegraphTool(client *http.Client) fantasy.AgentTool {
 			span.SetAttributes(
 				attribute.String("gen_ai.tool.name", SourcegraphToolName),
 				attribute.String("gen_ai.tool.call.id", call.ID),
-				attribute.String("gen_ai.tool.call.arguments", call.Input),
+				attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(call.Input)),
 			)
 			if params.Query == "" {
 				return fantasy.NewTextErrorResponse("Query parameter is required"), nil

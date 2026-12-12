@@ -131,3 +131,18 @@ func TestGrepTool_RedactsMatchedSecrets(t *testing.T) {
 	require.NotContains(t, resp.Content, testAWSKeyID)
 	require.Contains(t, resp.Content, sentinelPrefix)
 }
+// TestRedactTraceArg_ScrubsSecrets proves the OTel trace-argument helper strips
+// credentials before they can be exported to a remote collector. Trace spans
+// leave the process, so a credential riding along in an attribute is exposed to
+// whatever backend collects them; this pins that scrubbing happens on the
+// exact string tools place into gen_ai.tool.call.arguments.
+func TestRedactTraceArg_ScrubsSecrets(t *testing.T) {
+	t.Parallel()
+
+	input := "SECRET := \"ghp_125JKPSG25JQ253PIP5TG25P25KPSG\""
+
+	got := RedactTraceArg(input)
+
+	require.NotContains(t, got, "ghp_125JKPSG25JQ253PIP5TG25P25KPSG", "github token leaked into trace arg")
+	require.Contains(t, got, sentinelPrefix, "expected a redaction sentinel")
+}

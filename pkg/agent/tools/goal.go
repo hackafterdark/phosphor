@@ -27,7 +27,7 @@ func NewUpdateGoalTool(goalService goal.Service) fantasy.AgentTool {
 		span.SetAttributes(
 			attribute.String("gen_ai.tool.name", UpdateGoalToolName),
 			attribute.String("gen_ai.tool.call.id", call.ID),
-			attribute.String("gen_ai.tool.call.arguments", call.Input),
+			attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(call.Input)),
 		)
 		sessionID, ok := ctx.Value(SessionIDContextKey).(string)
 		if !ok {

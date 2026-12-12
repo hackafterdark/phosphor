@@ -95,8 +95,8 @@ var gitSpecs = map[string]gitSpec{
 	},
 	"log": {
 		boolFlags: []string{"--oneline", "--graph", "--stat", "--name-status", "--name-only", "-p", "-u", "--decorate",
-			"--no-patch", "--no-decorate"},
-		valueFlags: []string{"-n", "--max-count", "--since", "--until", "--author", "--grep", "-S", "-G"},
+			"--no-patch", "--no-decorate", "--no-merges", "--merges", "--abbrev-commit", "--no-color", "--reverse", "--first-parent"},
+		valueFlags: []string{"-n", "--max-count", "--since", "--until", "--author", "--grep", "-S", "-G", "--format", "--pretty", "--date"},
 		kind:       gitArgRevPath,
 		tier:       gitTierReadOnly,
 	},
@@ -355,12 +355,19 @@ func validateGitInvocation(sub string, args []string, workingDir string) (argv [
 			switch {
 			case boolFlags[a]:
 				argv = append(argv, a)
-			case valueFlags[a]:
-				if i+1 >= len(args) {
-					return nil, 0, fmt.Errorf("flag %q requires a value", a)
-				}
+		case valueFlags[a]:
+			if i+1 >= len(args) {
+				return nil, 0, fmt.Errorf("flag %q requires a value", a)
+			}
+			if strings.HasPrefix(a, "--") {
+				// Normalize separated long-form value flags to
+				// attached form (--flag=value) so the value is
+				// unambiguously bound to the flag.
+				argv = append(argv, a+"="+args[i+1])
+			} else {
 				argv = append(argv, a, args[i+1])
-				i++
+			}
+			i++
 			default:
 				return nil, 0, fmt.Errorf("flag %q is not allowed for %s", a, sub)
 			}
@@ -627,15 +634,9 @@ func validateTagArgs(sub string, args []string) (argv []string, tier gitTier, er
 	case "-D", "-s", "-a", "-m", "-u", "-F", "-f":
 		return nil, 0, fmt.Errorf("tag %s is not allowed (signed/force tag operations are rejected)", args[0])
 	}
-	// `tag -l [pattern...]` is listing; a bare tag name is creation.
-	if args[0] == "-l" {
-		for _, a := range args[1:] {
-			if err := validateGitBranch(a); err != nil {
-				return nil, 0, err
-			}
-		}
-		argv = append(argv, args...)
-		return argv, gitTierReadOnly, nil
+	// Listing mode: -l/--list, optionally with --sort and patterns.
+	if isTagListArgs(args) {
+		return validateTagListArgs(sub, args)
 	}
 	if len(args) > 1 {
 		return nil, 0, errors.New("tag creation accepts exactly one tag name")
@@ -645,6 +646,64 @@ func validateTagArgs(sub string, args []string) (argv []string, tier gitTier, er
 	}
 	argv = append(argv, args...)
 	return argv, gitTierLocal, nil
+}
+
+// isTagListArgs reports whether the args request listing mode (-l,
+// --list, or a --sort option) rather than creation. Listing is
+// display-only and never mutates.
+func isTagListArgs(args []string) bool {
+	for _, a := range args {
+		if a == "-l" || a == "--list" || a == "--sort" || strings.HasPrefix(a, "--sort=") {
+			return true
+		}
+	}
+	return false
+}
+
+// validateTagListArgs validates listing-mode args: -l/--list pass
+// through, --sort takes a sort key (separate or =-attached), and any
+// other token is a listing pattern validated as a tag name.
+func validateTagListArgs(sub string, args []string) (argv []string, tier gitTier, err error) {
+	argv = []string{sub}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-l" || a == "--list":
+			argv = append(argv, a)
+		case a == "--sort":
+			if i+1 >= len(args) {
+				return nil, 0, errors.New(`flag "--sort" requires a value`)
+			}
+			if err := validateTagSortKey(args[i+1]); err != nil {
+				return nil, 0, err
+			}
+			argv = append(argv, a, args[i+1])
+			i++
+		case strings.HasPrefix(a, "--sort="):
+			if err := validateTagSortKey(strings.TrimPrefix(a, "--sort=")); err != nil {
+				return nil, 0, err
+			}
+			argv = append(argv, a)
+		default:
+			if err := validateGitBranch(a); err != nil {
+				return nil, 0, err
+			}
+			argv = append(argv, a)
+		}
+	}
+	return argv, gitTierReadOnly, nil
+}
+
+// gitTagSortKeyRe bounds the tag --sort key: letters, digits, and the
+// punctuation git's sort syntax uses (':' for options, '-' for descending,
+// '.' in key names). Display-only; bounded to reject runaway values.
+var gitTagSortKeyRe = regexp.MustCompile(`^[A-Za-z0-9:.-]{1,64}$`)
+
+func validateTagSortKey(s string) error {
+	if !gitTagSortKeyRe.MatchString(s) {
+		return fmt.Errorf("invalid tag sort key %q (allowed: letters, digits, ':', '-', '.')", s)
+	}
+	return nil
 }
 
 // validateSwitchArgs mirrors checkout's tiering for the modern switch
@@ -1152,7 +1211,7 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 			span.SetAttributes(
 				attribute.String("gen_ai.tool.name", GitToolName),
 				attribute.String("gen_ai.tool.call.id", call.ID),
-				attribute.String("gen_ai.tool.call.arguments", call.Input),
+				attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(call.Input)),
 			)
 
 			argv, tier, err := validateGitInvocation(params.Subcommand, dropRepeatedSubcommand(params.Subcommand, params.Args), absWorkingDir)

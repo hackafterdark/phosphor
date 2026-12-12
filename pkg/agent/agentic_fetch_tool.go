@@ -9,10 +9,12 @@ import (
 	"os"
 
 	"charm.land/fantasy"
+	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/hackafterdark/phosphor/pkg/agent/prompt"
 	"github.com/hackafterdark/phosphor/pkg/agent/tools"
 	"github.com/hackafterdark/phosphor/pkg/egress"
+	"github.com/hackafterdark/phosphor/pkg/otel"
 	"github.com/hackafterdark/phosphor/pkg/permission"
 	"github.com/hackafterdark/phosphor/pkg/security/externalcontent"
 	"github.com/hackafterdark/phosphor/pkg/security/urlguard"
@@ -63,6 +65,13 @@ func (c *coordinator) agenticFetchTool(_ context.Context, client *http.Client) (
 		tools.AgenticFetchToolName,
 		agenticFetchToolDescription,
 		func(ctx context.Context, params tools.AgenticFetchParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			ctx, span := otel.StartSpan(ctx, "execute_tool "+tools.AgenticFetchToolName)
+			defer span.End()
+			span.SetAttributes(
+				attribute.String("gen_ai.tool.name", tools.AgenticFetchToolName),
+				attribute.String("gen_ai.tool.call.id", call.ID),
+				attribute.String("gen_ai.tool.call.arguments", tools.RedactTraceArg(call.Input)),
+			)
 			validationResult, err := validateAgenticFetchParams(ctx, params)
 			if err != nil {
 				return fantasy.NewTextErrorResponse(err.Error()), nil

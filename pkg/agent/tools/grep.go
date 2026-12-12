@@ -132,7 +132,7 @@ func NewGrepTool(workingDir string, config config.ToolGrep, policy *Policy) fant
 			span.SetAttributes(
 				attribute.String("gen_ai.tool.name", GrepToolName),
 				attribute.String("gen_ai.tool.call.id", call.ID),
-				attribute.String("gen_ai.tool.call.arguments", call.Input),
+				attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(call.Input)),
 			)
 			if params.Pattern == "" {
 				return fantasy.NewTextErrorResponse("pattern is required"), nil

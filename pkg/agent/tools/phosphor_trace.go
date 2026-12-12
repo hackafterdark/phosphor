@@ -72,7 +72,7 @@ func NewPhosphorTraceTool() fantasy.AgentTool {
 			span.SetAttributes(
 				attribute.String("gen_ai.tool.name", PhosphorTraceToolName),
 				attribute.String("gen_ai.tool.call.id", call.ID),
-				attribute.String("gen_ai.tool.call.arguments", call.Input),
+				attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(call.Input)),
 			)
 			result := runPhosphorTrace(params)
 			return fantasy.NewTextResponse(result), nil

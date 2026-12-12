@@ -40,7 +40,7 @@ func NewListMCPResourcesTool(cfg *config.ConfigStore, permissions permission.Ser
 			span.SetAttributes(
 				attribute.String("gen_ai.tool.name", ListMCPResourcesToolName),
 				attribute.String("gen_ai.tool.call.id", call.ID),
-				attribute.String("gen_ai.tool.call.arguments", call.Input),
+				attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(call.Input)),
 			)
 			params.MCPName = strings.TrimSpace(params.MCPName)
 			if params.MCPName == "" {

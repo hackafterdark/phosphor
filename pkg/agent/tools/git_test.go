@@ -402,6 +402,115 @@ func TestValidateGitInvocation_ValueFlagSpellings(t *testing.T) {
 	require.Error(t, err)
 }
 
+// TestValidateGitInvocation_LogFormattingFlags pins that read-only log
+// display/filter flags are accepted: commit filtering (--no-merges,
+// --merges), output formatting (--format, --pretty, --date), and display
+// toggles (--abbrev-commit, --no-color, --reverse, --first-parent). These
+// never change what log operates on, only how the output is shaped.
+func TestValidateGitInvocation_LogFormattingFlags(t *testing.T) {
+	t.Parallel()
+	wd := t.TempDir()
+	// Boolean display/filter flags.
+	for _, args := range [][]string{
+		{"--no-merges"},
+		{"--merges"},
+		{"--abbrev-commit"},
+		{"--no-color"},
+		{"--reverse"},
+		{"--first-parent"},
+		{"--oneline", "--no-merges"},
+	} {
+		argv, tier, err := validateGitInvocation("log", args, wd)
+		require.NoError(t, err, "%v", args)
+		require.Equal(t, gitTierReadOnly, tier, "%v", args)
+		require.Equal(t, "log", argv[0])
+	}
+	// Value flags in both `--flag value` and `--flag=value` spellings.
+	for _, args := range [][]string{
+		{"--format", "%h %s"},
+		{"--format=%h %s"},
+		{"--pretty", "full"},
+		{"--pretty=format:%H"},
+		{"--date", "short"},
+		{"--date=iso"},
+		{"--no-merges", "--format=%h %s", "-n", "5"},
+	} {
+		argv, tier, err := validateGitInvocation("log", args, wd)
+		require.NoError(t, err, "%v", args)
+		require.Equal(t, gitTierReadOnly, tier, "%v", args)
+		require.Equal(t, "log", argv[0])
+	}
+}
+
+// TestValidateGitInvocation_ValueFlagNormalization pins that separated
+// long-form value flags (--flag value) are normalized to attached form
+// (--flag=value) in the emitted argv, while short flags (-n 5) stay
+// separated. This ensures the value is unambiguously bound to the flag
+// and cannot be reinterpreted as a separate option or revision.
+func TestValidateGitInvocation_ValueFlagNormalization(t *testing.T) {
+	t.Parallel()
+	wd := t.TempDir()
+	// Separated long-form flags normalize to attached form.
+	argv, _, err := validateGitInvocation("log", []string{"--pretty", "full"}, wd)
+	require.NoError(t, err)
+	require.Equal(t, []string{"log", "--pretty=full"}, argv)
+
+	argv, _, err = validateGitInvocation("log", []string{"--format", "%h %s"}, wd)
+	require.NoError(t, err)
+	require.Equal(t, []string{"log", "--format=%h %s"}, argv)
+
+	argv, _, err = validateGitInvocation("log", []string{"--date", "short"}, wd)
+	require.NoError(t, err)
+	require.Equal(t, []string{"log", "--date=short"}, argv)
+
+	// Already-attached form passes through unchanged.
+	argv, _, err = validateGitInvocation("log", []string{"--pretty=oneline"}, wd)
+	require.NoError(t, err)
+	require.Equal(t, []string{"log", "--pretty=oneline"}, argv)
+
+	// Short flags stay as separate argv entries.
+	argv, _, err = validateGitInvocation("log", []string{"-n", "5"}, wd)
+	require.NoError(t, err)
+	require.Equal(t, []string{"log", "-n", "5"}, argv)
+}
+
+// TestValidateGitInvocation_TagListingFlags pins that tag listing is
+// recognized via -l/--list and --sort, and stays read-only. Creation and
+// deletion keep their existing behavior.
+func TestValidateGitInvocation_TagListingFlags(t *testing.T) {
+	t.Parallel()
+	wd := t.TempDir()
+	// Listing forms stay read-only.
+	for _, args := range [][]string{
+		{"--list"},
+		{"-l"},
+		{"--list", "--sort=-v:refname"},
+		{"--sort=-v:refname"},
+		{"--sort", "committer"},
+		{"--list", "--sort", "created"},
+	} {
+		argv, tier, err := validateGitInvocation("tag", args, wd)
+		require.NoError(t, err, "%v", args)
+		require.Equal(t, gitTierReadOnly, tier, "%v", args)
+		require.Equal(t, "tag", argv[0])
+	}
+	// Invalid sort keys are rejected.
+	for _, args := range [][]string{
+		{"--sort=bad key;rm"},
+		{"--sort=a$b"},
+	} {
+		_, _, err := validateGitInvocation("tag", args, wd)
+		require.Error(t, err, "%v", args)
+	}
+	// Creation and deletion still work.
+	_, tier, err := validateGitInvocation("tag", []string{"v1.0.0"}, wd)
+	require.NoError(t, err)
+	require.Equal(t, gitTierLocal, tier)
+	_, tier, err = validateGitInvocation("tag", []string{"-d", "v1.0.0"}, wd)
+	require.NoError(t, err)
+	require.Equal(t, gitTierLocal, tier)
+}
+
 func TestGitNeutralizedEnv(t *testing.T) {
 	t.Setenv("GIT_DIR", "/tmp/hostile")
 	t.Setenv("GIT_SSH_COMMAND", "malicious-wrapper")
