@@ -23,6 +23,10 @@ type Status struct {
 	help     help.Model
 	helpKm   help.KeyMap
 	msg      util.InfoMsg
+	// badge is an optional persistent, glanceable indicator rendered at the
+	// right edge of the status bar (e.g. "restart needed"). Empty means no
+	// badge. Unlike msg, it is not cleared by a TTL; the owner sets/clears it.
+	badge string
 }
 
 // NewStatus creates a new status bar and help model.
@@ -43,6 +47,12 @@ func (s *Status) SetInfoMsg(msg util.InfoMsg) {
 // ClearInfoMsg clears the status info message.
 func (s *Status) ClearInfoMsg() {
 	s.msg = util.InfoMsg{}
+}
+
+// SetBadge sets the persistent status-bar badge text. An empty string clears
+// it.
+func (s *Status) SetBadge(text string) {
+	s.badge = text
 }
 
 // SetWidth sets the width of the status bar and help view.
@@ -72,6 +82,19 @@ func (s *Status) Draw(scr uv.Screen, area uv.Rectangle) {
 	if !s.hideHelp {
 		helpView := s.com.Styles.Status.Help.Render(s.help.View(s.helpKm))
 		uv.NewStyledString(helpView).Draw(scr, area)
+	}
+
+	// Render the persistent badge (e.g. "restart needed") at the right edge.
+	// It is drawn over the help bar; keep it short so it stays glanceable.
+	if s.badge != "" {
+		badgeStyle := s.com.Styles.Status.UpdateMessage
+		badgeStr := badgeStyle.Render(s.badge)
+		bw := lipgloss.Width(badgeStr)
+		if bw > 0 && bw < area.Dx() {
+			badgeArea := area
+			badgeArea.Min.X = area.Max.X - bw
+			uv.NewStyledString(badgeStr).Draw(scr, badgeArea)
+		}
 	}
 
 	// Render notifications
