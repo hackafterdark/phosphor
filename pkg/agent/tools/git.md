@@ -40,6 +40,12 @@ Argument contract:
   (`-n10` for `-n 10`), and `log`/`shortlog` accept the `-<number>` count
   shorthand (`-5` for the last five commits). Pickaxe searches (`-S`, `-G`)
   are allowed on `log` and `diff`.
+- Read-only display flags are allowed and never change what a command
+  operates on, only how output is shaped: `log` accepts commit filtering
+  (`--no-merges`, `--merges`), output formatting (`--format=<f>`,
+  `--pretty=<f>`, `--date=<mode>`), and display toggles (`--abbrev-commit`,
+  `--no-color`, `--reverse`, `--first-parent`); `tag` listing accepts
+  `--list`/`-l` and `--sort=<key>`.
 - `add` and `rm` take file paths only (`rm` accepts `--cached`, `-r`,
   `-q`, and `-f`); `checkout` without `-b` takes file paths only
   after `--`. `checkout -b <branch>` creates and switches to a new branch.
