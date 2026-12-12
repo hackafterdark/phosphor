@@ -47,7 +47,7 @@ func NewTodosTool(sessions session.Service) fantasy.AgentTool {
 			span.SetAttributes(
 				attribute.String("gen_ai.tool.name", TodosToolName),
 				attribute.String("gen_ai.tool.call.id", call.ID),
-				attribute.String("gen_ai.tool.call.arguments", call.Input),
+				attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(call.Input)),
 			)
 			sessionID := GetSessionFromContext(ctx)
 			if sessionID == "" {
@@ -106,9 +106,13 @@ func NewTodosTool(sessions session.Service) fantasy.AgentTool {
 				}
 			}
 
-			currentSession.Todos = todos
-			_, err = sessions.Save(ctx, currentSession)
-			if err != nil {
+			// Targeted todos-only write: it preserves concurrent title,
+			// usage, and summary updates (GenerateTitle runs in a
+			// goroutine that can land between this read and write) and
+			// publishes the session UpdatedEvent itself, so the UI
+			// refreshes without an extra publish. Mirrors the approach
+			// in todo_reconcile.go.
+			if err := sessions.UpdateTodos(ctx, sessionID, todos); err != nil {
 				return fantasy.ToolResponse{}, fmt.Errorf("failed to save todos: %w", err)
 			}
 
