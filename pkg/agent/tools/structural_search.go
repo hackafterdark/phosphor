@@ -506,7 +506,7 @@ func NewStructuralSearchTool(workingDir string, langFilter []string) fantasy.Age
 			span.SetAttributes(
 				attribute.String("gen_ai.tool.name", StructuralSearchToolName),
 				attribute.String("gen_ai.tool.call.id", call.ID),
-				attribute.String("gen_ai.tool.call.arguments", call.Input),
+				attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(call.Input)),
 			)
 			return executeStructuralSearch(ctx, workingDir, params)
 		},

@@ -215,7 +215,7 @@ func NewToolSearchTool(registry *DeferredToolRegistry, register func(fantasy.Age
 			span.SetAttributes(
 				attribute.String("gen_ai.tool.name", ToolSearchToolName),
 				attribute.String("gen_ai.tool.call.id", call.ID),
-				attribute.String("gen_ai.tool.call.arguments", call.Input),
+				attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(call.Input)),
 			)
 
 			query := strings.TrimSpace(params.Query)

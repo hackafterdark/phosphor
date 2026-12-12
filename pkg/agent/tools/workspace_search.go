@@ -31,7 +31,7 @@ func NewWorkspaceSearchTool(workingDir string) fantasy.AgentTool {
 			span.SetAttributes(
 				attribute.String("gen_ai.tool.name", WorkspaceSearchToolName),
 				attribute.String("gen_ai.tool.call.id", call.ID),
-				attribute.String("gen_ai.tool.call.arguments", call.Input),
+				attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(call.Input)),
 			)
 
 			if params.Query == "" {

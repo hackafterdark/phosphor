@@ -459,7 +459,7 @@ func NewBashTool(permissions permission.Service, workingDir string, bashCfg conf
 			span.SetAttributes(
 				attribute.String("gen_ai.tool.name", BashToolName),
 				attribute.String("gen_ai.tool.call.id", call.ID),
-				attribute.String("gen_ai.tool.call.arguments", call.Input),
+				attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(call.Input)),
 			)
 			if bashCfg.AllowInlineExecution {
 				span.SetAttributes(attribute.Bool("phosphor.security.inline_execution_allowed", true))

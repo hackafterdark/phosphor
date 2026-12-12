@@ -68,7 +68,7 @@ func NewFetchTool(permissions permission.Service, workingDir string, cfg *config
 			span.SetAttributes(
 				attribute.String("gen_ai.tool.name", FetchToolName),
 				attribute.String("gen_ai.tool.call.id", call.ID),
-				attribute.String("gen_ai.tool.call.arguments", call.Input),
+				attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(call.Input)),
 			)
 			if params.URL == "" {
 				return fantasy.NewTextErrorResponse("URL parameter is required"), nil

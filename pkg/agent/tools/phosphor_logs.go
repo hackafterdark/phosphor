@@ -85,7 +85,7 @@ func NewPhosphorLogsTool(logFile string) fantasy.AgentTool {
 			span.SetAttributes(
 				attribute.String("gen_ai.tool.name", PhosphorLogsToolName),
 				attribute.String("gen_ai.tool.call.id", call.ID),
-				attribute.String("gen_ai.tool.call.arguments", call.Input),
+				attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(call.Input)),
 			)
 			result := runPhosphorLogs(logFile, params)
 			return fantasy.NewTextResponse(result), nil

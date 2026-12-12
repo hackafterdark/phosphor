@@ -45,7 +45,7 @@ func NewWebSearchTool(client *http.Client) fantasy.AgentTool {
 			span.SetAttributes(
 				attribute.String("gen_ai.tool.name", WebSearchToolName),
 				attribute.String("gen_ai.tool.call.id", call.ID),
-				attribute.String("gen_ai.tool.call.arguments", call.Input),
+				attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(call.Input)),
 			)
 			if params.Query == "" {
 				return fantasy.NewTextErrorResponse("query is required"), nil

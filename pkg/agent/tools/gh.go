@@ -615,7 +615,7 @@ func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.T
 			span.SetAttributes(
 				attribute.String("gen_ai.tool.name", GhToolName),
 				attribute.String("gen_ai.tool.call.id", call.ID),
-				attribute.String("gen_ai.tool.call.arguments", call.Input),
+				attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(call.Input)),
 			)
 
 			argvTail, tier, err := validateGhInvocation(params.Subcommand, dropRepeatedSubcommand(params.Subcommand, params.Args))

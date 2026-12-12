@@ -46,7 +46,7 @@ func NewReferencesTool(lspManager *lsp.Manager, workingDir string) fantasy.Agent
 			span.SetAttributes(
 				attribute.String("gen_ai.tool.name", ReferencesToolName),
 				attribute.String("gen_ai.tool.call.id", call.ID),
-				attribute.String("gen_ai.tool.call.arguments", call.Input),
+				attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(call.Input)),
 			)
 			if params.Symbol == "" {
 				return fantasy.NewTextErrorResponse("symbol is required"), nil

@@ -40,7 +40,7 @@ func NewPhosphorInfoTool(
 			span.SetAttributes(
 				attribute.String("gen_ai.tool.name", PhosphorInfoToolName),
 				attribute.String("gen_ai.tool.call.id", call.ID),
-				attribute.String("gen_ai.tool.call.arguments", call.Input),
+				attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(call.Input)),
 			)
 			return fantasy.NewTextResponse(buildPhosphorInfo(cfg, lspManager, allSkills, activeSkills, skillTracker)), nil
 		},

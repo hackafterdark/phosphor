@@ -7,10 +7,12 @@ import (
 	"slices"
 
 	"charm.land/fantasy"
+	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/hackafterdark/phosphor/pkg/agent/prompt"
 	"github.com/hackafterdark/phosphor/pkg/agent/tools"
 	"github.com/hackafterdark/phosphor/pkg/config"
+	"github.com/hackafterdark/phosphor/pkg/otel"
 )
 
 //go:embed templates/agent_tool.md
@@ -55,6 +57,13 @@ func (c *coordinator) agentTool(ctx context.Context, gitTooling, ghTooling bool)
 		AgentToolName,
 		agentToolDescription,
 		func(ctx context.Context, params AgentParams, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			ctx, span := otel.StartSpan(ctx, "execute_tool "+AgentToolName)
+			defer span.End()
+			span.SetAttributes(
+				attribute.String("gen_ai.tool.name", AgentToolName),
+				attribute.String("gen_ai.tool.call.id", call.ID),
+				attribute.String("gen_ai.tool.call.arguments", tools.RedactTraceArg(call.Input)),
+			)
 			if params.Prompt == "" {
 				return fantasy.NewTextErrorResponse("prompt is required"), nil
 			}

@@ -187,7 +187,7 @@ func (m *Tool) Run(ctx context.Context, params fantasy.ToolCall) (fantasy.ToolRe
 	span.SetAttributes(
 		attribute.String("gen_ai.tool.name", m.Name()),
 		attribute.String("gen_ai.tool.call.id", params.ID),
-		attribute.String("gen_ai.tool.call.arguments", params.Input),
+		attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(params.Input)),
 		// MCP-specific attributes to distinguish from native tools.
 		attribute.String("mcp.method.name", "tools/call"),
 		attribute.String("gen_ai.operation.name", "execute_tool"),
