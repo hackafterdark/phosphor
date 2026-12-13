@@ -45,6 +45,32 @@ func TestConfig_LoadFromBytes(t *testing.T) {
 	require.Equal(t, 10, loadedConfig.Options.Agent.MaxTurns)
 }
 
+func TestConfig_AutoContinueAfterSummary(t *testing.T) {
+	t.Parallel()
+
+	// Default: field absent -> false
+	data := []byte(`{"providers": {"openai": {"api_key": "k"}}}`)
+	cfg, err := loadFromBytes([][]byte{data})
+	require.NoError(t, err)
+	if cfg.Options != nil {
+		require.False(t, cfg.Options.AutoContinueAfterSummary)
+	}
+
+	// Explicitly enabled
+	data2 := []byte(`{"options": {"auto_continue_after_summary": true}}`)
+	cfg2, err := loadFromBytes([][]byte{data2})
+	require.NoError(t, err)
+	require.NotNil(t, cfg2.Options)
+	require.True(t, cfg2.Options.AutoContinueAfterSummary)
+
+	// Explicitly disabled
+	data3 := []byte(`{"options": {"auto_continue_after_summary": false}}`)
+	cfg3, err := loadFromBytes([][]byte{data3})
+	require.NoError(t, err)
+	require.NotNil(t, cfg3.Options)
+	require.False(t, cfg3.Options.AutoContinueAfterSummary)
+}
+
 func TestConfig_LoadFromBytes_Precedence(t *testing.T) {
 	// If both are specified, options.agent should take precedence over root agent config.
 	data1 := []byte(`{"agent": {"enable_reflection": false, "max_turns": 5}}`)

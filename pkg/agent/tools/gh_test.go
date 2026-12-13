@@ -362,12 +362,12 @@ func TestGhAPIEndpointAndFields(t *testing.T) {
 	listPath := ghSpecs["code-scanning list"].apiPath
 	dismissPath := ghSpecs["code-scanning dismiss"].apiPath
 
-	endpoint, err := ghAPIEndpoint("code-scanning list", listPath, "")
+	endpoint, err := ghAPIEndpoint("code-scanning list", listPath, "", nil)
 	require.NoError(t, err)
 	require.Equal(t, "repos/{owner}/{repo}/code-scanning/alerts", endpoint)
-	_, err = ghAPIEndpoint("code-scanning dismiss", dismissPath, "")
+	_, err = ghAPIEndpoint("code-scanning dismiss", dismissPath, "", nil)
 	require.Error(t, err)
-	endpoint, err = ghAPIEndpoint("code-scanning dismiss", dismissPath, "42")
+	endpoint, err = ghAPIEndpoint("code-scanning dismiss", dismissPath, "42", nil)
 	require.NoError(t, err)
 	require.Equal(t, "repos/{owner}/{repo}/code-scanning/alerts/42", endpoint)
 
@@ -377,6 +377,62 @@ func TestGhAPIEndpointAndFields(t *testing.T) {
 	require.Equal(t,
 		[]string{"-f", "state=open", "-f", "per_page=50"},
 		ghAPIFields("code-scanning list", []string{"--state", "open", "--per-page", "50"}))
+}
+
+func TestGhReviewCommentEndpointAndValidation(t *testing.T) {
+	t.Parallel()
+
+	// pr review-comments: no {comment_id} in path, just {id}
+	commentsPath := ghSpecs["pr review-comments"].apiPath
+	endpoint, err := ghAPIEndpoint("pr review-comments", commentsPath, "103", nil)
+	require.NoError(t, err)
+	require.Equal(t, "repos/{owner}/{repo}/pulls/103/comments", endpoint)
+
+	// pr review-comments without positional should error
+	_, err = ghAPIEndpoint("pr review-comments", commentsPath, "", nil)
+	require.Error(t, err)
+
+	// pr review-reply: needs both {id} and {comment_id}
+	replyPath := ghSpecs["pr review-reply"].apiPath
+	endpoint, err = ghAPIEndpoint("pr review-reply", replyPath, "103", []string{"--comment-id", "456", "--body", "fixed"})
+	require.NoError(t, err)
+	require.Equal(t, "repos/{owner}/{repo}/pulls/103/comments/456/replies", endpoint)
+
+	// Missing --comment-id should error
+	_, err = ghAPIEndpoint("pr review-reply", replyPath, "103", []string{"--body", "fixed"})
+	require.Error(t, err)
+
+	// Non-numeric comment-id should error
+	_, err = ghAPIEndpoint("pr review-reply", replyPath, "103", []string{"--comment-id", "abc", "--body", "fixed"})
+	require.Error(t, err)
+
+	// Method should be POST for reply, GET for list
+	require.Equal(t, "POST", ghAPIMethodFor("pr review-reply"))
+	require.Equal(t, "GET", ghAPIMethodFor("pr review-comments"))
+
+	// Fields: --body maps to body field
+	fields := ghAPIFields("pr review-reply", []string{"103", "--comment-id", "456", "--body", "This is my reply"})
+	require.Equal(t, []string{"-f", "body=This is my reply"}, fields)
+
+	// Validation: pr review-reply requires --comment-id and --body
+	_, _, err = validateGhInvocation("pr review-reply", []string{"103", "--body", "test reply"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "--comment-id")
+
+	_, _, err = validateGhInvocation("pr review-reply", []string{"103", "--comment-id", "456"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "--body")
+
+	// Valid invocation should pass
+	argv, tier, err := validateGhInvocation("pr review-reply", []string{"103", "--comment-id", "456", "--body", "Fixed in latest commit"})
+	require.NoError(t, err)
+	require.Equal(t, gitTierLocal, tier)
+	require.Contains(t, argv, "--comment-id")
+
+	// pr review-comments is read-only
+	_, tier, err = validateGhInvocation("pr review-comments", []string{"103"})
+	require.NoError(t, err)
+	require.Equal(t, gitTierReadOnly, tier)
 }
 
 func TestGhChecksTable(t *testing.T) {

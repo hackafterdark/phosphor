@@ -59,8 +59,10 @@ type ghSpec struct {
 	// it runs through `gh api` with the endpoint pinned to the
 	// workspace repository via GH_REPO templating ({owner}/{repo}).
 	// apiPath may contain {id}, substituted with the numeric
-	// positional argument.
+	// positional argument, and {comment_id} substituted from --comment-id.
 	apiPath string
+	// method is the HTTP method for API-backed commands. Defaults to GET.
+	method string
 }
 
 var ghSpecs = map[string]ghSpec{
@@ -160,6 +162,20 @@ var ghSpecs = map[string]ghSpec{
 		positional: true,
 		tier:       gitTierLocal,
 		apiPath:    "repos/{owner}/{repo}/code-scanning/alerts/{id}",
+	},
+	"pr review-comments": {
+		valueFlags: []string{"--json", "--jq"},
+		positional: true,
+		tier:       gitTierReadOnly,
+		apiPath:    "repos/{owner}/{repo}/pulls/{id}/comments",
+		method:     "GET",
+	},
+	"pr review-reply": {
+		valueFlags: []string{"--comment-id", "--body"},
+		positional: true,
+		tier:       gitTierLocal,
+		apiPath:    "repos/{owner}/{repo}/pulls/{id}/comments/{comment_id}/replies",
+		method:     "POST",
 	},
 }
 
@@ -339,9 +355,12 @@ func normalizeRepoPath(path string) (string, error) {
 var ownerRepoSegmentRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
 
 // ghAPIMethodFor maps an API-backed subcommand to its HTTP method.
-// `gh api` defaults to GET; dismissals are PATCHes against the alert
-// endpoint templated to the pinned workspace repository.
+// Uses the spec's method field when set; falls back to PATCH for
+// dismissals and GET otherwise.
 func ghAPIMethodFor(sub string) string {
+	if spec, ok := ghSpecs[sub]; ok && spec.method != "" {
+		return spec.method
+	}
 	if sub == "code-scanning dismiss" {
 		return "PATCH"
 	}
@@ -358,20 +377,42 @@ var ghDismissalReasons = map[string]string{
 }
 
 // ghAPIEndpoint renders the pinned endpoint for an API-backed
-// subcommand, substituting the numeric positional for {id}.
-func ghAPIEndpoint(sub, apiPath, positional string) (string, error) {
-	if !strings.Contains(apiPath, "{id}") {
+// subcommand, substituting the numeric positional for {id} and
+// --comment-id value for {comment_id}.
+func ghAPIEndpoint(sub, apiPath, positional string, argvTail []string) (string, error) {
+	if !strings.Contains(apiPath, "{id}") && !strings.Contains(apiPath, "{comment_id}") {
 		return apiPath, nil
 	}
-	if positional == "" {
-		return "", gitBoundaryErrorf("%s requires the numeric alert ID", sub)
+	if strings.Contains(apiPath, "{id}") && positional == "" {
+		return "", gitBoundaryErrorf("%s requires the numeric PR ID as its positional argument", sub)
 	}
-	return strings.ReplaceAll(apiPath, "{id}", positional), nil
+	result := apiPath
+	if strings.Contains(result, "{id}") {
+		result = strings.ReplaceAll(result, "{id}", positional)
+	}
+	if strings.Contains(result, "{comment_id}") {
+		commentID := ""
+		for i := 0; i+1 < len(argvTail); i++ {
+			if argvTail[i] == "--comment-id" {
+				commentID = argvTail[i+1]
+				break
+			}
+		}
+		if commentID == "" {
+			return "", gitBoundaryErrorf("%s requires --comment-id (the numeric review comment ID to reply to)", sub)
+		}
+		if !ghNumberRe.MatchString(commentID) {
+			return "", gitBoundaryErrorf("--comment-id must be a numeric identifier")
+		}
+		result = strings.ReplaceAll(result, "{comment_id}", commentID)
+	}
+	return result, nil
 }
 
 // ghAPIFields converts validated flag arguments of an API-backed
 // subcommand into `gh api` fields. Dismissals carry the GitHub-defined
-// dismissal fields; lists pass their filters as query parameters.
+// dismissal fields; lists pass their filters as query parameters;
+// review-replies carry the body as a form field.
 func ghAPIFields(sub string, argvTail []string) []string {
 	fieldFor := map[string]map[string]string{
 		"code-scanning dismiss": {
@@ -382,6 +423,9 @@ func ghAPIFields(sub string, argvTail []string) []string {
 		"code-scanning list": {
 			"--state":    "state",
 			"--per-page": "per_page",
+		},
+		"pr review-reply": {
+			"--body": "body",
 		},
 	}[sub]
 	var fields []string
@@ -500,6 +544,29 @@ func validateGhInvocation(sub string, args []string) (argv []string, tier gitTie
 				return nil, 0, fmt.Errorf("code-scanning dismiss requires the numeric alert ID as its positional argument")
 			}
 		}
+		if sub == "pr review-reply" {
+			var commentID, body string
+			for i := 0; i+1 < len(argv); i++ {
+				switch argv[i] {
+				case "--comment-id":
+					commentID = argv[i+1]
+				case "--body":
+					body = argv[i+1]
+				}
+			}
+			if commentID == "" {
+				return nil, 0, fmt.Errorf("pr review-reply requires --comment-id (the numeric review comment ID to reply to)")
+			}
+			if !ghNumberRe.MatchString(commentID) {
+				return nil, 0, fmt.Errorf("--comment-id must be a numeric identifier")
+			}
+			if body == "" {
+				return nil, 0, fmt.Errorf("pr review-reply requires --body (the reply text)")
+			}
+			if !seenPositional {
+				return nil, 0, fmt.Errorf("pr review-reply requires the numeric PR number as its positional argument")
+			}
+		}
 	}
 	return argv, spec.tier, nil
 }
@@ -587,7 +654,7 @@ func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.T
 	// that must stay with the primary agent.
 	ghDescription := string(ghDescriptionRaw)
 	if readOnly {
-		ghDescription += "\n\nWhen running as a sub-agent, only read-only subcommands are available (pr view, pr list, pr checks, issue view, issue list, release view, run list, run view, workflow list, workflow view, code-scanning list); writes (pr create, pr comment, pr checkout, issue comment, code-scanning dismiss) are rejected."
+		ghDescription += "\n\nWhen running as a sub-agent, only read-only subcommands are available (pr view, pr list, pr checks, issue view, issue list, release view, run list, run view, workflow list, workflow view, code-scanning list, pr review-comments); writes (pr create, pr comment, pr checkout, issue comment, code-scanning dismiss, pr review-reply) are rejected."
 	}
 	absWorkingDir, err := filepath.Abs(workingDir)
 	if err != nil {
@@ -684,7 +751,7 @@ func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.T
 						break
 					}
 				}
-				endpoint, err := ghAPIEndpoint(params.Subcommand, spec.apiPath, positional)
+				endpoint, err := ghAPIEndpoint(params.Subcommand, spec.apiPath, positional, argvTail)
 				if err != nil {
 					return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
 				}

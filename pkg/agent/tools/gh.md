@@ -38,14 +38,16 @@ Allowed subcommands:
   runs unless the user has explicitly configured otherwise)
 - `code-scanning list` (read-only; `--state`, `--per-page`; internally pinned to the workspace repository's code-scanning alerts)
 - `code-scanning dismiss` (alert ID positional; `--reason` false-positive/won't-fix/used-in-tests/mitigated and `--comment` of at least 20 characters both required; follows the normal permission policy)
+- `pr review-comments` (read-only; PR number positional; `--json`, `--jq`; lists inline review comments on a PR via the API)
+- `pr review-reply` (PR number positional; `--comment-id` required numeric review comment ID, `--body` required reply text; replies to a specific inline review comment via the API; follows the normal permission policy)
 
 Everything else — `gh api`, `gh auth`, `gh config`, `gh alias`,
 `gh ssh-key`, `gh gpg-key`, `gh extension`, `gh codespace`, `gh repo`,
 `gh secret`, `gh variable` — is unreachable. In particular raw `gh api`
 can target any endpoint, including writes, so it is not part of the
-allowlist; the `code-scanning` subcommands reach the code-scanning
-endpoints internally, pinned to the workspace repository, and no other
-API endpoint is reachable. Use the read-only `run`/`workflow`/`pr checks`
+allowlist; the `code-scanning` and `pr review-*` subcommands reach
+their endpoints internally, pinned to the workspace repository, and no
+other API endpoint is reachable. Use the read-only `run`/`workflow`/`pr checks`
 subcommands for CI diagnostics.
 
 Guarantees:
