@@ -2222,6 +2222,7 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 			// misleading "continue" prompt when it might have been asking
 			// a question or delivering a final response.
 			shouldAutoContinue := a.autoContinueAfterSummary ||
+				call.NonInteractive ||
 				(a.permissions != nil && a.permissions.IsNonInteractive())
 			shouldContinue := shouldAutoContinue ||
 				(currentAssistant != nil && currentAssistant.FinishReason() != message.FinishReasonEndTurn)
