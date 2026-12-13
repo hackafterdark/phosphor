@@ -2199,64 +2199,75 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 		}
 		// Decide whether to queue a continuation after summarization.
 		//
-		// Aggressive mode (auto_continue_after_summary config flag, or
-		// NonInteractive sessions like cron/headless): always queue a
-		// continuation so the agent resumes without user input. The
-		// prompt is case-aware so the model handles mid-task, pending
-		// questions, and finished states correctly.
-		//
-		// Conservative mode (default for interactive sessions): only
-		// continue when the turn was clearly cut off mid-task
-		// (FinishReason != EndTurn). A clean EndTurn means the model
-		// produced its final answer, so re-queuing would feed it a
-		// misleading "continue" prompt when it might have been asking
-		// a question or delivering a final response.
-		shouldAutoContinue := a.autoContinueAfterSummary ||
-			(a.permissions != nil && a.permissions.IsNonInteractive())
-		shouldContinue := shouldAutoContinue ||
-			(currentAssistant != nil && currentAssistant.FinishReason() != message.FinishReasonEndTurn)
+		// Guard: if this Run IS already a continuation (internalContinuation),
+		// do not queue another one. This prevents an infinite loop when the
+		// mock/test provider always hits the summarize threshold — without
+		// this guard, each continuation triggers another summary which
+		// queues another continuation forever.
+		if call.internalContinuation {
+			slog.Debug("Post-summary continuation skipped: this run is already a continuation",
+				"session_id", call.SessionID,
+			)
+		} else {
+			// Aggressive mode (auto_continue_after_summary config flag, or
+			// NonInteractive sessions like cron/headless): always queue a
+			// continuation so the agent resumes without user input. The
+			// prompt is case-aware so the model handles mid-task, pending
+			// questions, and finished states correctly.
+			//
+			// Conservative mode (default for interactive sessions): only
+			// continue when the turn was clearly cut off mid-task
+			// (FinishReason != EndTurn). A clean EndTurn means the model
+			// produced its final answer, so re-queuing would feed it a
+			// misleading "continue" prompt when it might have been asking
+			// a question or delivering a final response.
+			shouldAutoContinue := a.autoContinueAfterSummary ||
+				(a.permissions != nil && a.permissions.IsNonInteractive())
+			shouldContinue := shouldAutoContinue ||
+				(currentAssistant != nil && currentAssistant.FinishReason() != message.FinishReasonEndTurn)
 
-		if currentAssistant != nil && shouldContinue {
-			existing, ok := a.messageQueue.Get(call.SessionID)
-			if !ok {
-				existing = []SessionAgentCall{}
-			}
-			if shouldAutoContinue {
-				call.Prompt = fmt.Sprintf(
-					"The context for this session was automatically summarized because it grew too long. "+
-						"A summary message is in the conversation above. "+
-						"If you were mid-task (tool calls pending, files being edited), continue from where you left off. "+
-						"If your last message was a question to the user, proceed with your best judgment — no user is available to answer right now. "+
-						"If you had already finished, briefly confirm what was accomplished and stop. "+
-						"Original user request: `%s`",
-					call.Prompt,
+			if currentAssistant != nil && shouldContinue {
+				existing, ok := a.messageQueue.Get(call.SessionID)
+				if !ok {
+					existing = []SessionAgentCall{}
+				}
+				if shouldAutoContinue {
+					call.Prompt = fmt.Sprintf(
+						"The context for this session was automatically summarized because it grew too long. "+
+							"A summary message is in the conversation above. "+
+							"If you were mid-task (tool calls pending, files being edited), continue from where you left off. "+
+							"If your last message was a question to the user, proceed with your best judgment — no user is available to answer right now. "+
+							"If you had already finished, briefly confirm what was accomplished and stop. "+
+							"Original user request: `%s`",
+						call.Prompt,
+					)
+				} else {
+					call.Prompt = fmt.Sprintf(
+						"The context for this session was automatically summarized because it grew too long. "+
+							"A summary message is in the conversation above — review it to understand the current state and next steps, "+
+							"then continue working on the task from where you left off. "+
+							"Do not re-ask the user for information already captured in the summary. "+
+							"Original user request: `%s`",
+						call.Prompt,
+					)
+				}
+				slog.Info("Post-summary continuation queued",
+					"session_id", call.SessionID,
+					"finish_reason", string(currentAssistant.FinishReason()),
+					"mode", map[bool]string{true: "aggressive", false: "conservative"}[shouldAutoContinue],
 				)
-			} else {
-				call.Prompt = fmt.Sprintf(
-					"The context for this session was automatically summarized because it grew too long. "+
-						"A summary message is in the conversation above — review it to understand the current state and next steps, "+
-						"then continue working on the task from where you left off. "+
-						"Do not re-ask the user for information already captured in the summary. "+
-						"Original user request: `%s`",
-					call.Prompt,
+				// Mark this as a Run-created continuation so a stale cancel
+				// mark recorded for user prompts cannot drop it (it carries
+				// acceptSeq 0, which the drain filter would otherwise treat
+				// as covered by any present mark).
+				call.internalContinuation = true
+				existing = append(existing, call)
+				a.messageQueue.Set(call.SessionID, existing)
+			} else if currentAssistant != nil {
+				slog.Debug("Post-summary continuation skipped: turn ended normally (EndTurn), conservative mode",
+					"session_id", call.SessionID,
 				)
 			}
-			slog.Info("Post-summary continuation queued",
-				"session_id", call.SessionID,
-				"finish_reason", string(currentAssistant.FinishReason()),
-				"mode", map[bool]string{true: "aggressive", false: "conservative"}[shouldAutoContinue],
-			)
-			// Mark this as a Run-created continuation so a stale cancel
-			// mark recorded for user prompts cannot drop it (it carries
-			// acceptSeq 0, which the drain filter would otherwise treat
-			// as covered by any present mark).
-			call.internalContinuation = true
-			existing = append(existing, call)
-			a.messageQueue.Set(call.SessionID, existing)
-		} else if currentAssistant != nil {
-			slog.Debug("Post-summary continuation skipped: turn ended normally (EndTurn), conservative mode",
-				"session_id", call.SessionID,
-			)
 		}
 	}
 
