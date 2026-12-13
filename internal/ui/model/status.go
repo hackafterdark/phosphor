@@ -81,6 +81,13 @@ func (s *Status) SetHideHelp(hideHelp bool) {
 func (s *Status) Draw(scr uv.Screen, area uv.Rectangle) {
 	if !s.hideHelp {
 		helpView := s.com.Styles.Status.Help.Render(s.help.View(s.helpKm))
+		// Reserve space for the badge so it doesn't overwrite help text.
+		if s.badge != "" {
+			bw := lipgloss.Width(s.com.Styles.Status.UpdateMessage.Render(s.badge))
+			if bw > 0 {
+				helpView = ansi.Truncate(helpView, max(0, area.Dx()-bw-1), "")
+			}
+		}
 		uv.NewStyledString(helpView).Draw(scr, area)
 	}
 

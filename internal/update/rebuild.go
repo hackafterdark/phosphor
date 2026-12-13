@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -129,15 +130,19 @@ func CanRebuild(execPath string) bool {
 		target = exe
 	}
 	dir := filepath.Dir(target)
-	_, err := os.Stat(filepath.Join(dir, "go.mod"))
-	return err == nil
+	data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return false
+	}
+	return hasPhosphorModule(string(data))
 }
 
-// checkSourceDir verifies that dir contains a go.mod, i.e. it really is the
-// phosphor source tree.
+// checkSourceDir verifies that dir contains a go.mod declaring the phosphor
+// module, i.e. it really is the phosphor source tree.
 func checkSourceDir(dir string) error {
 	modFile := filepath.Join(dir, "go.mod")
-	if _, err := os.Stat(modFile); err != nil {
+	data, err := os.ReadFile(modFile)
+	if err != nil {
 		return fmt.Errorf(
 			"%s does not look like a Go source directory (no go.mod). "+
 				"Rebuild-from-source only works for dev builds run from the repository; "+
@@ -145,7 +150,29 @@ func checkSourceDir(dir string) error {
 			dir,
 		)
 	}
+	if !hasPhosphorModule(string(data)) {
+		return fmt.Errorf(
+			"%s/go.mod does not declare module %s; refusing to build an unrelated module",
+			dir, modulePath,
+		)
+	}
 	return nil
+}
+
+const modulePath = "github.com/hackafterdark/phosphor"
+
+// hasPhosphorModule reports whether goMod content declares the phosphor
+// module path.
+func hasPhosphorModule(goMod string) bool {
+	for _, line := range strings.Split(goMod, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "module ") {
+			mod := strings.TrimSpace(strings.TrimPrefix(line, "module "))
+			mod = strings.Trim(mod, "\"")
+			return mod == modulePath
+		}
+	}
+	return false
 }
 
 // buildTo runs `go build` in dir, writing the output binary to outPath.

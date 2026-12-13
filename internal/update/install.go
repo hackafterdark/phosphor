@@ -198,9 +198,9 @@ func downloadFile(ctx context.Context, client *http.Client, url, dest string) er
 	if err != nil {
 		return err
 	}
-	defer f.Close()
 
 	if _, err := io.Copy(f, resp.Body); err != nil {
+		_ = f.Close()
 		_ = os.Remove(tmp)
 		return err
 	}
@@ -208,7 +208,11 @@ func downloadFile(ctx context.Context, client *http.Client, url, dest string) er
 		_ = os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, dest)
+	if err := os.Rename(tmp, dest); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // verifyChecksum computes the sha256 of path and compares it against the

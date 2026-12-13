@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -44,8 +45,8 @@ func (i Info) IsDevelopment() bool {
 
 // Available returns true if there's an update available.
 //
-// If both current and latest are stable versions, returns true if versions are
-// different.
+// If both current and latest are stable versions, returns true only when
+// latest is strictly newer than current (semantic ordering).
 // If current is a pre-release and latest isn't, returns true.
 // If latest is a pre-release and current isn't, returns false.
 func (i Info) Available() bool {
@@ -59,7 +60,56 @@ func (i Info) Available() bool {
 	if lpr && !cpr {
 		return false
 	}
-	return i.Current != i.Latest
+	// Both same type: only 'available' if latest is strictly newer.
+	return compareVersions(i.Current, i.Latest) < 0
+}
+
+// compareVersions compares two version strings (e.g. "0.11.0",
+// "1.2.3-beta.1"). Core parts are compared numerically; when cores are
+// equal, pre-release suffixes are compared lexicographically (no suffix
+// means release, which is newer than any pre-release).
+// Returns -1 if a < b, 0 if equal, 1 if a > b.
+func compareVersions(a, b string) int {
+	aCore, aPre := splitVersion(a)
+	bCore, bPre := splitVersion(b)
+	aParts := strings.Split(aCore, ".")
+	bParts := strings.Split(bCore, ".")
+	n := max(len(aParts), len(bParts))
+	for i := range n {
+		var ai, bi int
+		if i < len(aParts) {
+			ai, _ = strconv.Atoi(aParts[i])
+		}
+		if i < len(bParts) {
+			bi, _ = strconv.Atoi(bParts[i])
+		}
+		if ai < bi {
+			return -1
+		}
+		if ai > bi {
+			return 1
+		}
+	}
+	// Cores equal: compare pre-release suffixes.
+	if aPre == "" && bPre == "" {
+		return 0
+	}
+	if aPre == "" {
+		return 1
+	}
+	if bPre == "" {
+		return -1
+	}
+	return strings.Compare(aPre, bPre)
+}
+
+// splitVersion splits a version string into its core and pre-release parts.
+func splitVersion(v string) (core, pre string) {
+	parts := strings.SplitN(v, "-", 2)
+	if len(parts) == 2 {
+		return parts[0], parts[1]
+	}
+	return parts[0], ""
 }
 
 // Check checks if a new version is available.

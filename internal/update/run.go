@@ -58,6 +58,26 @@ func Run(ctx context.Context, currentVersion string, opts RunOptions) (*RunResul
 		log = func(string, ...any) {}
 	}
 
+	// Explicit rebuild does not need release metadata; skip the network
+	// check entirely so a forced local rebuild works offline.
+	if opts.Mode == ModeRebuild {
+		log("Rebuilding from source ...")
+		rr, err := Rebuild(ctx, RebuildOptions{
+			ExecPath:  opts.ExecPath,
+			SourceDir: opts.SourceDir,
+			Logf:      log,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &RunResult{
+			Info:          Info{Current: currentVersion},
+			Updated:       true,
+			RebuildResult: rr,
+			Detail:        "Rebuilt from source. Restart phosphor to activate.",
+		}, nil
+	}
+
 	// Step 1: check for the latest release.
 	log("Checking for updates ...")
 	info, err := Check(ctx, currentVersion, Default)
@@ -67,8 +87,16 @@ func Run(ctx context.Context, currentVersion string, opts RunOptions) (*RunResul
 
 	result := &RunResult{Info: info}
 
-	// Step 2: decide whether an update is needed.
+	// Step 2: in auto mode, skip install when already current. Explicit
+	// modes always proceed to their strategy regardless of version state.
 	isDev := info.IsDevelopment()
+	if opts.Mode == ModeAuto && !isDev && !info.Available() {
+		result.Detail = fmt.Sprintf("Already up to date (v%s).", info.Current)
+		result.Updated = false
+		return result, nil
+	}
+
+	// Step 3: decide strategy (auto only; explicit download falls through).
 	mode := opts.Mode
 	if mode == ModeAuto {
 		// Only rebuild when this actually looks like a source checkout: a
@@ -83,13 +111,7 @@ func Run(ctx context.Context, currentVersion string, opts RunOptions) (*RunResul
 		}
 	}
 
-	if !isDev && !info.Available() {
-		result.Detail = fmt.Sprintf("Already up to date (v%s).", info.Current)
-		result.Updated = false
-		return result, nil
-	}
-
-	// Step 3: execute the chosen strategy.
+	// Step 4: execute the chosen strategy.
 	switch mode {
 	case ModeRebuild:
 		log("Rebuilding from source ...")

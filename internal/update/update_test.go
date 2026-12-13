@@ -92,6 +92,39 @@ func TestAssetNameForPlatform_Known(t *testing.T) {
 	require.True(t, known[name], "unexpected asset name %q for current platform", name)
 }
 
+func TestCompareVersions(t *testing.T) {
+	tests := []struct {
+		a, b string
+		want int
+	}{
+		{"0.10.0", "0.11.0", -1},
+		{"0.11.0", "0.10.0", 1},
+		{"0.11.0", "0.11.0", 0},
+		{"1.0.0", "0.99.99", 1},
+		{"0.11.0-beta.1", "0.11.0-beta.2", -1},
+		{"0.11.0-beta.2", "0.11.0", -1},
+		{"0.11.0", "0.11.0-beta.1", 1},
+	}
+	for _, tt := range tests {
+		got := compareVersions(tt.a, tt.b)
+		require.Equal(t, tt.want, got, "compareVersions(%q, %q)", tt.a, tt.b)
+	}
+}
+
+func TestAvailable_NoDowngrade(t *testing.T) {
+	// User is ahead of latest release: should NOT report available.
+	info := Info{Current: "0.12.0", Latest: "0.11.0"}
+	require.False(t, info.Available())
+
+	// User is behind: should report available.
+	info2 := Info{Current: "0.10.0", Latest: "0.11.0"}
+	require.True(t, info2.Available())
+
+	// Same version: not available.
+	info3 := Info{Current: "0.11.0", Latest: "0.11.0"}
+	require.False(t, info3.Available())
+}
+
 type testClient struct {
 	tag    string
 	assets []Asset

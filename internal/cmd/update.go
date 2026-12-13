@@ -44,6 +44,7 @@ func init() {
 	updateCmd.Flags().Bool("source", false, "Force rebuild from the local source tree")
 	updateCmd.Flags().Bool("download", false, "Force download the latest pre-built release")
 	updateCmd.Flags().String("source-dir", "", "Source tree for --source (default: directory containing the executable)")
+	updateCmd.MarkFlagsMutuallyExclusive("source", "download")
 }
 
 func runUpdate(cmd *cobra.Command, args []string) error {
