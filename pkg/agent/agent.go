@@ -2211,7 +2211,8 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 		// produced its final answer, so re-queuing would feed it a
 		// misleading "continue" prompt when it might have been asking
 		// a question or delivering a final response.
-		shouldAutoContinue := a.autoContinueAfterSummary || call.NonInteractive
+		shouldAutoContinue := a.autoContinueAfterSummary ||
+			(a.permissions != nil && a.permissions.IsNonInteractive())
 		shouldContinue := shouldAutoContinue ||
 			(currentAssistant != nil && currentAssistant.FinishReason() != message.FinishReasonEndTurn)
 
