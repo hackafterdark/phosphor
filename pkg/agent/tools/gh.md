@@ -8,8 +8,16 @@ into every call; `--repo`/`-R` cannot be supplied as arguments.
 API-backed subcommands (`code-scanning`) pin the workspace repository via
 `GH_REPO` endpoint templating instead, since `gh api` does not accept
 `--repo`.
-API-backed subcommands (`code-scanning`) template the pinned repository
-into their endpoint instead, since `gh api` does not accept `--repo`.
+
+Multiple repositories: when the workspace is a parent directory containing
+several child git repositories, pass the optional `repo` parameter — a
+workspace-relative path to the child repo whose GitHub repository you want
+to operate on, e.g. `{"subcommand": "pr view", "repo": "backend"}`. Omit
+`repo` to target the workspace root repository. Each targeted repo resolves
+its own `--repo`/`GH_REPO` from its own approved origin pin, so switching
+repos is just changing the `repo` value. This is controlled by
+`tools.git.allow_multiple_repos` (default true); set it false to restrict
+the tool to the workspace root only.
 
 Allowed subcommands:
 

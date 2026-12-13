@@ -1172,6 +1172,14 @@ type ToolGit struct {
 	// workflow-touching pushes stay gated. Workspace files may not widen
 	// this past the operator's configured value.
 	PushPolicy string `json:"push_policy,omitempty" jsonschema:"description=Approval posture for git push: 'prompt' (default\\, always interactive) or 'feature_branches' (unattended pushes to non-default branches allowed).,enum=prompt,enum=feature_branches"`
+
+	// AllowMultipleRepos, when true (the default), lets the git and gh
+	// tools target git repositories that live in child directories of
+	// the workspace via the optional `repo` parameter. When false, the
+	// tools operate only on the repository at the workspace root. Each
+	// targeted repo still requires its own origin approval before any
+	// remote operation (push/pull/fetch); discovery never grants trust.
+	AllowMultipleRepos *bool `json:"allow_multiple_repos,omitempty" jsonschema:"description=Allow the git/gh tools to target git repositories in child directories via the repo parameter. Each repo still needs per-repo origin approval for remote ops. Default true; set false to restrict to the workspace root only.,default=true"`
 }
 
 // GitPushPolicy returns the effective push policy, defaulting to
@@ -1183,6 +1191,13 @@ func (t ToolGit) GitPushPolicy() string {
 	default:
 		return GitPushPolicyPrompt
 	}
+}
+
+// MultipleReposAllowed reports whether targeting git repositories in
+// child directories is enabled. Defaults to true when unset so common
+// parent-directory workspaces work without configuration.
+func (t ToolGit) MultipleReposAllowed() bool {
+	return t.AllowMultipleRepos == nil || *t.AllowMultipleRepos
 }
 
 // ToolGh holds configuration for the mediated gh tool's credential

@@ -13,7 +13,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"charm.land/fantasy"
@@ -39,6 +38,7 @@ const GhToolName = "gh"
 type GhParams struct {
 	Subcommand string   `json:"subcommand" description:"The gh subcommand to run, e.g. 'pr view', 'pr create', 'issue comment' (subcommand and sub-subcommand as one string)"`
 	Args       []string `json:"args,omitempty" description:"Flags and positional arguments for the subcommand, each as a separate array entry. --repo is injected by the tool and cannot be supplied. Never repeat the subcommand in args: for pr view with comments pass args [\"123\", \"--comments\"] (or omit the number to target the current branch's PR)."`
+	Repo       string   `json:"repo,omitempty" description:"Optional. Workspace-relative path to a child git repository whose GitHub repo to operate on (e.g. 'backend' or 'services/api'). Omit to use the workspace root repository. Only valid when multiple repos are allowed; each repo still requires its own origin approval."`
 }
 
 //go:embed gh.md
@@ -647,7 +647,7 @@ func ghWorkspaceRepo(ctx context.Context, dir, pinned string, approve func(url s
 	return repo, newPin, nil
 }
 
-func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.ToolGh, policy *Policy, pins *OriginPinStore, readOnly bool) fantasy.AgentTool {
+func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.ToolGh, policy *Policy, pins *OriginPinStore, readOnly bool, allowMultiple bool) fantasy.AgentTool {
 	// Sub-agent instances are clamped to the read-only tier, mirroring
 	// NewGitTool: views and CI inspection are useful for delegated
 	// research, while comments, PR creation, and dismissals are writes
@@ -660,18 +660,16 @@ func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.T
 	if err != nil {
 		absWorkingDir = workingDir
 	}
-	// pinnedOrigin holds the approved origin remote URL for this tool
-	// instance; every gh call resolves its --repo from it. The pin is seeded
-	// once per workspace and persisted across tool rebuilds, so a rebuild
-	// cannot re-seed and silently trust a changed origin; any later origin
+	// Origin pins are stored per repository directory in the shared
+	// OriginPinStore (pins), keyed by absolute path. The workspace root is
+	// seeded here for backward compatibility; child repos targeted via the
+	// repo parameter are seeded lazily on first use. Every gh call resolves
+	// its --repo from the pin of the targeted repo; any later origin
 	// transition still requires explicit user approval.
-	var pinMu sync.Mutex
-	var pinnedOrigin string
-	if url, ok := pins.get(absWorkingDir); ok {
-		pinnedOrigin = url
-	} else if url, ok := seedPinnedOrigin(context.Background(), absWorkingDir); ok {
-		pinnedOrigin = url
-		pins.set(absWorkingDir, url)
+	if _, ok := pins.get(absWorkingDir); !ok {
+		if url, ok := seedPinnedOrigin(context.Background(), absWorkingDir); ok {
+			pins.set(absWorkingDir, url)
+		}
 	}
 	return fantasy.NewAgentTool(
 		GhToolName,
@@ -696,25 +694,42 @@ func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.T
 				)).Error()), nil
 			}
 
+			// Resolve the target repository. An empty repo uses the
+			// workspace root; a non-empty repo must be a child git
+			// repository and requires multiple-repo support enabled.
+			if params.Repo != "" && !allowMultiple {
+				return fantasy.NewTextErrorResponse(gitSteerError(fmt.Errorf(
+					"targeting child repositories is disabled; set tools.git.allow_multiple_repos to true to use the repo parameter",
+				)).Error()), nil
+			}
+			repoDir, resolveErr := resolveRepoTarget(absWorkingDir, params.Repo)
+			if resolveErr != nil {
+				return fantasy.NewTextErrorResponse(gitSteerError(resolveErr).Error()), nil
+			}
+
 			// Symmetric secret gate: block writes whose title or body
 			// carries a credential before anything reaches GitHub.
 			if err := ghWriteSecretGate(argvTail, policy); err != nil {
 				return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
 			}
 
-			// Fail closed: the workspace must be an initialized
+			// Fail closed: the target repo must be an initialized
 			// repository with an approved origin pin.
-			pinMu.Lock()
-			currentPin := pinnedOrigin
-			pinMu.Unlock()
-			repo, newPin, err := ghWorkspaceRepo(ctx, absWorkingDir, currentPin, func(url string) (bool, error) {
+			currentPin, hasPin := pins.get(repoDir)
+			if !hasPin {
+				if url, ok := seedPinnedOrigin(ctx, repoDir); ok {
+					pins.set(repoDir, url)
+					currentPin = url
+				}
+			}
+			repo, newPin, err := ghWorkspaceRepo(ctx, repoDir, currentPin, func(url string) (bool, error) {
 				sessionID := GetSessionFromContext(ctx)
 				if sessionID == "" {
 					return false, fmt.Errorf("session ID is required for pinning the repository remote")
 				}
 				return permissions.BypassShortcuts(ctx, permission.CreatePermissionRequest{
 					SessionID:   sessionID,
-					Path:        absWorkingDir,
+					Path:        repoDir,
 					ToolCallID:  call.ID,
 					ToolName:    GhToolName,
 					Action:      "pin",
@@ -726,13 +741,18 @@ func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.T
 				if errors.Is(err, errOriginPinDenied) {
 					return NewPermissionDeniedResponse(), nil
 				}
+				// In multi-repo mode, when the workspace root is not
+				// itself a repository, surface any discovered child
+				// repos so the caller can target one via repo.
+				if allowMultiple && params.Repo == "" && !IsGitRepo(absWorkingDir) {
+					if repos := discoverChildRepos(absWorkingDir); len(repos) > 0 {
+						err = fmt.Errorf("%w; or target a child repo via the repo parameter (discovered: %s)", err, strings.Join(repos, ", "))
+					}
+				}
 				return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
 			}
 			if newPin != currentPin {
-				pinMu.Lock()
-				pinnedOrigin = newPin
-				pinMu.Unlock()
-				pins.set(absWorkingDir, newPin)
+				pins.set(repoDir, newPin)
 				span.SetAttributes(attribute.String("phosphor.gh.origin_pin", newPin))
 			}
 
@@ -781,7 +801,7 @@ func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.T
 				}
 				req := permission.CreatePermissionRequest{
 					SessionID:   sessionID,
-					Path:        absWorkingDir,
+					Path:        repoDir,
 					ToolCallID:  call.ID,
 					ToolName:    GhToolName,
 					Action:      "execute",
@@ -806,7 +826,7 @@ func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.T
 			if params.Subcommand == "pr checkout" {
 				timeout = 5 * time.Minute
 			}
-			out, code, err := ghExec(ctx, absWorkingDir, timeout, ghCfg, extraEnv, argv...)
+			out, code, err := ghExec(ctx, repoDir, timeout, ghCfg, extraEnv, argv...)
 			if err != nil {
 				return fantasy.ToolResponse{}, fmt.Errorf("failed to run gh: %w", err)
 			}

@@ -55,6 +55,11 @@
           "description": "Consecutive same-tool failures tolerated in headless/unattended runs (0 = default 8, negative = unlimited)",
           "default": 0
         },
+        "bash_timeout_sec": {
+          "type": "integer",
+          "description": "Default per-command bash timeout in seconds (0 = default 300, negative = disabled)",
+          "default": 0
+        },
         "structural_search_languages": {
           "items": {
             "type": "string"
@@ -265,6 +270,17 @@
           },
           "type": "array",
           "description": "Hosts the egress broker may resolve sentinels toward (deny by default)"
+        },
+        "denied_hosts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Hosts the egress broker refuses even if otherwise allowed"
+        },
+        "default_policy": {
+          "type": "string",
+          "description": "Behavior when allowed_hosts is empty: deny (default) or allow"
         },
         "deny_private_ips": {
           "type": "boolean",
@@ -1071,6 +1087,11 @@
           "description": "Disable automatic conversation summarization",
           "default": false
         },
+        "auto_continue_after_summary": {
+          "type": "boolean",
+          "description": "After auto-summarization always queue a continuation turn so the agent resumes without user input. Automatically enabled for NonInteractive sessions (cron and headless). Default=false (conservative: only continues when the turn was clearly cut off mid-task).",
+          "default": false
+        },
         "summarize_threshold": {
           "type": "number",
           "description": "Fraction of context window at which to trigger auto-summarization (0-1",
@@ -1808,6 +1829,11 @@
             "feature_branches"
           ],
           "description": "Approval posture for git push: 'prompt' (default, always interactive) or 'feature_branches' (unattended pushes to non-default branches allowed)."
+        },
+        "allow_multiple_repos": {
+          "type": "boolean",
+          "description": "Allow the git/gh tools to target git repositories in child directories via the repo parameter. Each repo still needs per-repo origin approval for remote ops. Default true; set false to restrict to the workspace root only.",
+          "default": true
         }
       },
       "additionalProperties": false,
