@@ -164,6 +164,10 @@ type (
 	ActionPruneDays struct {
 		Days int
 	}
+	// ActionCheckUpdates is emitted by the "Check for Updates" command-menu
+	// item. The model runs the update check/install asynchronously and reports
+	// the outcome as a status message.
+	ActionCheckUpdates struct{}
 )
 
 // Messages for API key input dialog.

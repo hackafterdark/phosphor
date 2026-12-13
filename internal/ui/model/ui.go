@@ -50,6 +50,7 @@ import (
 	"github.com/hackafterdark/phosphor/internal/ui/notification"
 	"github.com/hackafterdark/phosphor/internal/ui/styles"
 	"github.com/hackafterdark/phosphor/internal/ui/util"
+	"github.com/hackafterdark/phosphor/internal/update"
 	"github.com/hackafterdark/phosphor/internal/version"
 	"github.com/hackafterdark/phosphor/internal/workspace"
 	"github.com/hackafterdark/phosphor/internal/workspaceindex"
@@ -178,6 +179,10 @@ type UI struct {
 	continueLastSession bool
 
 	lastUserMessageTime int64
+
+	// processStartTime records when this UI process began, used to detect a
+	// rebuilt-on-disk binary (restart-needed badge). See restart.go.
+	processStartTime time.Time
 
 	// Paginated message history tracking
 	allSessionMessages  []message.Message
@@ -475,6 +480,9 @@ func New(com *common.Common, initialSessionID string, continueLast bool) *UI {
 // Init initializes the UI model.
 func (m *UI) Init() tea.Cmd {
 	var cmds []tea.Cmd
+	if m.processStartTime.IsZero() {
+		m.processStartTime = time.Now()
+	}
 	if m.state == uiOnboarding {
 		if cmd := m.openModelsDialog(); cmd != nil {
 			cmds = append(cmds, cmd)
@@ -494,6 +502,13 @@ func (m *UI) Init() tea.Cmd {
 	// memory panels; both are no-ops per tick when their underlying store
 	// isn't configured.
 	cmds = append(cmds, indexProgressTickCmd(), m.memoryPanelTickCmd())
+	// Kick off the rebuilt-binary watcher so a stale process can badge itself.
+	cmds = append(cmds, m.restartTickCmd())
+	// Run one probe immediately so a stale process is flagged right away
+	// rather than waiting a full interval.
+	if cmd := m.checkRestartStaleCmd(); cmd != nil {
+		cmds = append(cmds, cmd)
+	}
 	return tea.Batch(cmds...)
 }
 
@@ -978,6 +993,17 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.session == sessionID {
 			m.memorySidebar = msg.sources
 		}
+	case restartCheckTickMsg:
+		if cmd := m.checkRestartStaleCmd(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+		cmds = append(cmds, m.restartTickCmd())
+	case restartStaleMsg:
+		// The executable on disk was rebuilt after this process started;
+		// nudge the user to relaunch so they pick up the new code.
+		if msg.stale {
+			m.status.SetBadge("↻ restart")
+		}
 	case tea.TerminalVersionMsg:
 		termVersion := strings.ToLower(msg.Name)
 		// Only enable progress bar for the following terminals.
@@ -1197,6 +1223,14 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			TTL:  ttl,
 		})
 		cmds = append(cmds, clearInfoMsgCmd(ttl))
+		// Also set a persistent, glanceable badge so the user can see later
+		// that a newer release exists, even after the toast fades.
+		m.status.SetBadge(fmt.Sprintf("↑ v%s", msg.LatestVersion))
+		// Surface the latest version on the welcome screen under the current
+		// version so users can glance at both.
+		if m.header != nil {
+			m.header.latestVersion = msg.LatestVersion
+		}
 	case util.ClearStatusMsg:
 		m.status.ClearInfoMsg()
 	case completions.CompletionItemsLoadedMsg:
@@ -2283,6 +2317,18 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 		}
 		cmds = append(cmds, m.initializeProject())
 		m.dialog.CloseDialog(dialog.CommandsID)
+
+	case dialog.ActionCheckUpdates:
+		m.dialog.CloseDialog(dialog.CommandsID)
+		cmds = append(cmds, func() tea.Msg {
+			result, err := update.Run(context.Background(), version.Version, update.RunOptions{
+				Mode: update.ModeAuto,
+			})
+			if err != nil {
+				return util.NewErrorMsg(err)
+			}
+			return util.NewInfoMsg(result.Detail)
+		})
 
 	case dialog.ActionSelectModel:
 		if cmd := m.handleSelectModel(msg); cmd != nil {
@@ -4537,6 +4583,7 @@ func (m *UI) registerSlashCommands() {
 		"stats":   m.handleStatsSlashCommand,
 		"learn":   m.handleLearnSlashCommand,
 		"quit":    m.handleQuitSlashCommand,
+		"update":  m.handleUpdateSlashCommand,
 	}
 	m.slashHandlers["pin"] = m.handlePinSlashCommand
 	if agent.StructuralSearchAvailable {
@@ -4666,6 +4713,22 @@ func (m *UI) handleQuitSlashCommand(args []string) tea.Cmd {
 		m.dialog.OpenDialog(dialog.NewQuit(m.com))
 	}
 	return func() tea.Msg { return nil }
+}
+
+// handleUpdateSlashCommand handles the "/update" slash command. It runs the
+// same auto update flow as the "Check for Updates" command-menu item: check
+// for the latest release, then rebuild (dev builds) or download (release
+// builds) and swap the binary in the background.
+func (m *UI) handleUpdateSlashCommand(args []string) tea.Cmd {
+	return func() tea.Msg {
+		result, err := update.Run(context.Background(), version.Version, update.RunOptions{
+			Mode: update.ModeAuto,
+		})
+		if err != nil {
+			return util.NewErrorMsg(err)
+		}
+		return util.NewInfoMsg(result.Detail)
+	}
 }
 
 // handlePinSlashCommand handles the "/pin" slash command.

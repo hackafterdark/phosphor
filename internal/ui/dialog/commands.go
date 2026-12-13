@@ -603,6 +603,7 @@ func (c *Commands) defaultCommands() []*CommandItem {
 		NewCommandItem(c.com.Styles, "clear_prompt", "Clear Prompt", "ctrl+x", ActionClearPrompt{}),
 		NewCommandItem(c.com.Styles, "usage_stats", "Usage Stats", "", ActionOpenDialog{UsageID}),
 		NewCommandItem(c.com.Styles, "init", "Initialize Project", "", ActionInitializeProject{}),
+		NewCommandItem(c.com.Styles, "check_updates", "Check for Updates", "", ActionCheckUpdates{}),
 		NewCommandItem(c.com.Styles, "toggle_yolo", "Toggle Yolo Mode", "ctrl+y", ActionToggleYoloMode{}),
 		NewCommandItem(c.com.Styles, "toggle_help", "Toggle Help", "ctrl+g", ActionToggleHelp{}),
 	)

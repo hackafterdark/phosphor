@@ -32,6 +32,11 @@ type header struct {
 	com     *common.Common
 	width   int
 	compact bool
+
+	// latestVersion is the newest release version discovered by the startup
+	// update check. Empty when no update is known. Rendered under the current
+	// version on the welcome screen so users can glance at both.
+	latestVersion string
 }
 
 // newHeader creates a new header model.
@@ -95,6 +100,21 @@ func (h *header) drawHeader(
 		versionStyled := strings.Repeat(" ", leftPadVersion) + lipgloss.NewStyle().Foreground(t.Logo.VersionColor).Render(versionStr)
 
 		fullHeader := centeredLogo + "\n\n" + versionStyled
+
+		// When the startup check found a newer release, show it under the
+		// current version so users can glance at both at once.
+		if h.latestVersion != "" {
+			latest := h.latestVersion
+			if !strings.HasPrefix(latest, "v") {
+				latest = "v" + latest
+			}
+			hint := fmt.Sprintf("update available: %s", latest)
+			hintWidth := lipgloss.Width(hint)
+			leftPadHint := max(0, (width-hintWidth)/2)
+			hintStyled := strings.Repeat(" ", leftPadHint) + lipgloss.NewStyle().Foreground(t.Logo.VersionColor).Render(hint)
+			fullHeader += "\n" + hintStyled
+		}
+
 		uv.NewStyledString(fullHeader).Draw(scr, area)
 		return
 	}
