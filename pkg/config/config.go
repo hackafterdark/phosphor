@@ -631,6 +631,7 @@ type Options struct {
 	Debug                              bool        `json:"debug,omitempty" jsonschema:"description=Enable debug logging,default=false"`
 	DebugLSP                           bool        `json:"debug_lsp,omitempty" jsonschema:"description=Enable debug logging for LSP servers,default=false"`
 	DisableAutoSummarize               bool        `json:"disable_auto_summarize,omitempty" jsonschema:"description=Disable automatic conversation summarization,default=false"`
+	AutoContinueAfterSummary           bool        `json:"auto_continue_after_summary,omitempty" jsonschema:"description=After auto-summarization, always queue a continuation turn so the agent resumes without user input. Automatically enabled for NonInteractive sessions (cron, headless). Default=false (conservative: only continues when the turn was clearly cut off mid-task).,default=false"`
 	SummarizeThreshold                 float64     `json:"summarize_threshold,omitempty" jsonschema:"description=Fraction of context window at which to trigger auto-summarization (0-1, default=0.8),default=0.8"`
 	SummarizeModel                     string      `json:"summarize_model,omitempty" jsonschema:"description=Summarization model, one of main, large (default), or small,enum=main,enum=large,enum=small,default=main"`
 	SummarizeToolOutputChars           int         `json:"summarize_tool_output_chars,omitempty" jsonschema:"description=Max chars to keep per tool output during compaction pruning,default=200"`

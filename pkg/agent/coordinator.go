@@ -968,13 +968,14 @@ func (c *coordinator) buildAgent(ctx context.Context, prompt *prompt.Prompt, age
 	}
 
 	result := NewSessionAgent(SessionAgentOptions{
-		LargeModel:           large,
-		SmallModel:           small,
-		SystemPromptPrefix:   largeProviderCfg.SystemPromptPrefix,
-		SystemPrompt:         "",
-		IsSubAgent:           isSubAgent,
-		DisableAutoSummarize: c.cfg.Config().Options.DisableAutoSummarize,
-		SummarizeThreshold:   c.cfg.Config().Options.SummarizeThreshold,
+		LargeModel:               large,
+		SmallModel:               small,
+		SystemPromptPrefix:       largeProviderCfg.SystemPromptPrefix,
+		SystemPrompt:             "",
+		IsSubAgent:               isSubAgent,
+		DisableAutoSummarize:     c.cfg.Config().Options.DisableAutoSummarize,
+		AutoContinueAfterSummary: c.cfg.Config().Options.AutoContinueAfterSummary,
+		SummarizeThreshold:       c.cfg.Config().Options.SummarizeThreshold,
 		MicroCompactionThreshold: func() float64 {
 			if mc := c.cfg.Config().Options.Agent.MicroCompaction; mc != nil && mc.EnabledOrDefault() {
 				return mc.Threshold

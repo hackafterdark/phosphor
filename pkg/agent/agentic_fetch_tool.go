@@ -203,17 +203,18 @@ func (c *coordinator) agenticFetchTool(_ context.Context, client *http.Client) (
 			fetchTools = wrapToolsWithCoercion(fetchTools)
 
 			agent := NewSessionAgent(SessionAgentOptions{
-				LargeModel:           small, // Use small model for both (fetch doesn't need large)
-				SmallModel:           small,
-				SystemPromptPrefix:   smallProviderCfg.SystemPromptPrefix,
-				SystemPrompt:         systemPrompt,
-				DisableAutoSummarize: c.cfg.Config().Options.DisableAutoSummarize,
-				SummarizeThreshold:   c.cfg.Config().Options.SummarizeThreshold,
-				IsYolo:               c.permissions.SkipRequests(),
-				Sessions:             c.sessions,
-				Messages:             c.messages,
-				Tools:                fetchTools,
-				RedactionPolicy:      c.redactionPolicy,
+				LargeModel:               small, // Use small model for both (fetch doesn't need large)
+				SmallModel:               small,
+				SystemPromptPrefix:       smallProviderCfg.SystemPromptPrefix,
+				SystemPrompt:             systemPrompt,
+				DisableAutoSummarize:     c.cfg.Config().Options.DisableAutoSummarize,
+				AutoContinueAfterSummary: c.cfg.Config().Options.AutoContinueAfterSummary,
+				SummarizeThreshold:       c.cfg.Config().Options.SummarizeThreshold,
+				IsYolo:                   c.permissions.SkipRequests(),
+				Sessions:                 c.sessions,
+				Messages:                 c.messages,
+				Tools:                    fetchTools,
+				RedactionPolicy:          c.redactionPolicy,
 			})
 
 			return c.runSubAgent(ctx, subAgentParams{

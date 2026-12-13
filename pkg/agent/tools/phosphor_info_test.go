@@ -273,6 +273,24 @@ func TestPhosphorInfo_AutoSummarizeInversion(t *testing.T) {
 	require.Contains(t, outputTrue, "auto_summarize = true")
 }
 
+func TestPhosphorInfo_AutoContinueAfterSummary(t *testing.T) {
+	t.Parallel()
+
+	cfgFalse := config.NewTestStore(&config.Config{
+		Providers: csync.NewMap[string, config.ProviderConfig](),
+		Options:   &config.Options{AutoContinueAfterSummary: false},
+	})
+	outputFalse := buildPhosphorInfo(cfgFalse, nil, nil, nil, nil)
+	require.Contains(t, outputFalse, "auto_continue_after_summary = false")
+
+	cfgTrue := config.NewTestStore(&config.Config{
+		Providers: csync.NewMap[string, config.ProviderConfig](),
+		Options:   &config.Options{AutoContinueAfterSummary: true},
+	})
+	outputTrue := buildPhosphorInfo(cfgTrue, nil, nil, nil, nil)
+	require.Contains(t, outputTrue, "auto_continue_after_summary = true")
+}
+
 func TestPhosphorInfo_NoSecrets(t *testing.T) {
 	t.Parallel()
 
