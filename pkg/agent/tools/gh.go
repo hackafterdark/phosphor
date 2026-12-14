@@ -694,15 +694,18 @@ func NewGhTool(permissions permission.Service, workingDir string, ghCfg config.T
 				)).Error()), nil
 			}
 
-			// Resolve the target repository. An empty repo uses the
+			// Resolve the target repository. Normalize the selector once
+			// (whitespace-only counts as unset) so this guard agrees with
+			// resolveRepoTarget's own trimming. An empty repo uses the
 			// workspace root; a non-empty repo must be a child git
 			// repository and requires multiple-repo support enabled.
-			if params.Repo != "" && !allowMultiple {
+			repoSelector := strings.TrimSpace(params.Repo)
+			if repoSelector != "" && !allowMultiple {
 				return fantasy.NewTextErrorResponse(gitSteerError(fmt.Errorf(
 					"targeting child repositories is disabled; set tools.git.allow_multiple_repos to true to use the repo parameter",
 				)).Error()), nil
 			}
-			repoDir, resolveErr := resolveRepoTarget(absWorkingDir, params.Repo)
+			repoDir, resolveErr := resolveRepoTarget(absWorkingDir, repoSelector)
 			if resolveErr != nil {
 				return fantasy.NewTextErrorResponse(gitSteerError(resolveErr).Error()), nil
 			}

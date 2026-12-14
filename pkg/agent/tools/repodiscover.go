@@ -38,6 +38,10 @@ var repoDiscoveryExcludes = map[string]bool{
 // a repository root. This is deliberately a cheap filesystem check rather
 // than spawning git, so it can scan many candidate directories.
 func isRepoRoot(dir string) bool {
+	// codeql[go/path-injection] -- dir is always a path under the workspace
+	// root: either enumerated from it during discovery or validated by
+	// resolveRepoTarget's IsInside check. This only probes for a .git marker
+	// and reads no file content.
 	info, err := os.Stat(filepath.Join(dir, ".git"))
 	if err != nil {
 		return false
@@ -57,6 +61,8 @@ func discoverChildRepos(workspaceRoot string) []string {
 		if depth > repoDiscoveryMaxDepth {
 			return
 		}
+		// codeql[go/path-injection] -- dir is the workspace root or a
+		// subdirectory enumerated from it; no external input reaches it.
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return
@@ -104,6 +110,9 @@ func resolveRepoTarget(workspaceRoot, repo string) (string, error) {
 	if !filepathext.IsInside(abs, workspaceRoot) {
 		return "", fmt.Errorf("Security violation: repo %q is outside the workspace", repo)
 	}
+	// codeql[go/path-injection] -- abs is constrained to the workspace by
+	// the IsInside check above; the repo selector is a workspace-relative
+	// path, not a free-form filesystem path.
 	info, err := os.Stat(abs)
 	if err != nil || !info.IsDir() {
 		return "", repoNotFoundErr(workspaceRoot, repo)

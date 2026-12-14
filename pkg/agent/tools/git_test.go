@@ -2059,3 +2059,29 @@ func TestGitToolMultiRepoDisabledRejectsRepoParam(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, resp.Content, "targeting child repositories is disabled")
 }
+func TestGitToolWhitespaceRepoTreatedAsRoot(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+
+	// Workspace root IS a git repository, so treating a whitespace-only
+	// repo selector as "unset" should fall through to the root and succeed.
+	workspace := t.TempDir()
+	_, code, err := gitExec(ctx, workspace, 10*time.Second, "init", ".")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+
+	perms := &gitPermRecorder{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
+	allow := false // multiple repos disabled
+	tool := NewGitTool(perms, workspace, config.ToolGit{AllowMultipleRepos: &allow}, nil, NewOriginPinStore(), false)
+
+	// A whitespace-only repo selector must NOT be rejected as a child-repo
+	// selector; resolveRepoTarget trims it to "" and uses the workspace root.
+	input, err := json.Marshal(GitParams{Subcommand: "status", Repo: "   "})
+	require.NoError(t, err)
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "c", Name: GitToolName, Input: string(input)})
+	require.NoError(t, err)
+	require.NotContains(t, resp.Content, "targeting child repositories is disabled")
+	require.Contains(t, resp.Content, "On branch")
+}
