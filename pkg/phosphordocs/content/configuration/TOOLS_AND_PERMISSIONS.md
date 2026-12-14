@@ -114,6 +114,7 @@ behavior (repo pinning, approval tiers, secret gates).
 |-------|------|-------------|
 | `git.push_policy` | string | Approval posture for `git push`: `"prompt"` (default, always interactive, fails closed headless) or `"feature_branches"` (unattended pushes to non-default branches allowed). Operator-floored: a workspace config can only tighten this, never widen it. |
 | `gh.token_env` | string | Name of an environment variable holding a repo-scoped fine-grained PAT, injected as `GH_TOKEN` into host-side `gh` calls (`GITHUB_TOKEN` is stripped). The value lives in the environment, never in the config file, and is never logged or returned to the model. |
+| `git.allow_multiple_repos` | bool | Allow the `git`/`gh` tools to target git repositories in child directories via the `repo` parameter (default `true`). Each repo still needs its own per-repo origin approval for remote ops; set `false` to restrict both tools to the workspace root only. |
 
 Both tools are registered only for trusted workspaces; `gh` additionally
 requires the `gh` CLI on `PATH`.

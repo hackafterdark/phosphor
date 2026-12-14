@@ -250,6 +250,7 @@ admin permissions.
 |-----|------|---------|-------------|
 | `tools.git.push_policy` | string | `"prompt"` | Approval posture for `git push`: `"prompt"` (always interactive, fails closed headless) or `"feature_branches"` (unattended pushes to non-default branches allowed). |
 | `tools.gh.token_env` | string | `""` | Environment variable holding a repo-scoped fine-grained PAT injected as `GH_TOKEN` into host-side `gh` calls. |
+| `tools.git.allow_multiple_repos` | bool | `true` | Allow the `git`/`gh` tools to target git repositories in child directories via the `repo` parameter. Each repo still needs its own per-repo origin approval for remote ops; set `false` to restrict both tools to the workspace root only. |
 
 Both tools are registered only for trusted workspaces (repo tooling
 allowed); the `gh` tool additionally requires the `gh` CLI on `PATH`.
