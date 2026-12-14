@@ -73,8 +73,11 @@ the escalated fallback for 'git clone' and 'gh api'.
 
 ## Repo pinning
 
-- Both tools operate only on the repository detected in the current
-  workspace, pinned to its `origin` remote.
+- Both tools operate on the repository detected in the current workspace,
+  pinned to its `origin` remote. When the workspace is a parent directory
+  holding several child repositories, the optional `repo` parameter targets
+  one of them (see "Multiple repositories" below); each targeted repo is
+  pinned independently.
 - An existing `origin` remote is seeded on first use, so already-pinned
   repositories never see a redundant pin prompt. The approved pin is
   persisted for the workspace and carried into rebuilt tool instances, so
@@ -91,6 +94,36 @@ the escalated fallback for 'git clone' and 'gh api'.
   Orca) are supported out of the box; `git worktree` management itself is
   unreachable, so an agent inside a worktree cannot touch sibling
   worktrees or the main checkout.
+
+## Multiple repositories
+
+When the workspace root is a plain parent directory (not itself a repo)
+that contains several child git repositories — e.g. `backend/` and
+`frontend/` — the git and gh tools can target any of them via the optional
+`repo` parameter, a workspace-relative path:
+
+```json
+{"subcommand": "status", "repo": "backend"}
+```
+
+Omit `repo` to operate on the workspace root repository. This capability is
+governed by a single flag, `tools.git.allow_multiple_repos`, which defaults
+to `true`; set it to `false` to restrict both tools to the workspace root
+only.
+
+Security properties are unchanged — discovery never grants trust:
+
+- A child repo is only reachable once the caller names it; there is no
+  implicit "operate on all repos" mode.
+- Every targeted repo keeps its own `origin` pin. Remote operations
+  (`push`/`pull`/`fetch`, and `gh` calls) require that repo's pin to be
+  approved, exactly as the root repo does. A repo cloned just to read still
+  cannot be pushed to without an explicit pin approval.
+- Path validation still confines `repo` to the workspace: absolute paths and
+  `..` escapes are rejected, and the target must be a real repository root
+  (a `.git` directory or worktree pointer file).
+- Discovery skips common noise (`node_modules`, `vendor`, `dist`, hidden
+  directories) and caps recursion depth, so it stays fast and predictable.
 
 ## Approval tiers
 

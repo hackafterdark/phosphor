@@ -42,6 +42,7 @@ const GitToolName = "git"
 type GitParams struct {
 	Subcommand string   `json:"subcommand" description:"The git subcommand to run (e.g. status, add, commit, push)"`
 	Args       []string `json:"args,omitempty" description:"Flags and positional arguments for the subcommand, each as a separate array entry. No shell syntax is accepted. Never repeat the subcommand in args: for status with short output pass args [--short] only."`
+	Repo       string   `json:"repo,omitempty" description:"Optional. Workspace-relative path to a child git repository to operate on (e.g. 'backend' or 'services/api'). Omit to use the workspace root repository. Only valid when multiple repos are allowed; each repo still requires its own origin approval for remote operations."`
 }
 
 //go:embed git.md
@@ -355,19 +356,19 @@ func validateGitInvocation(sub string, args []string, workingDir string) (argv [
 			switch {
 			case boolFlags[a]:
 				argv = append(argv, a)
-		case valueFlags[a]:
-			if i+1 >= len(args) {
-				return nil, 0, fmt.Errorf("flag %q requires a value", a)
-			}
-			if strings.HasPrefix(a, "--") {
-				// Normalize separated long-form value flags to
-				// attached form (--flag=value) so the value is
-				// unambiguously bound to the flag.
-				argv = append(argv, a+"="+args[i+1])
-			} else {
-				argv = append(argv, a, args[i+1])
-			}
-			i++
+			case valueFlags[a]:
+				if i+1 >= len(args) {
+					return nil, 0, fmt.Errorf("flag %q requires a value", a)
+				}
+				if strings.HasPrefix(a, "--") {
+					// Normalize separated long-form value flags to
+					// attached form (--flag=value) so the value is
+					// unambiguously bound to the flag.
+					argv = append(argv, a+"="+args[i+1])
+				} else {
+					argv = append(argv, a, args[i+1])
+				}
+				i++
 			default:
 				return nil, 0, fmt.Errorf("flag %q is not allowed for %s", a, sub)
 			}
@@ -1185,21 +1186,21 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 	if err != nil {
 		absWorkingDir = workingDir
 	}
-	// pinnedOrigin holds the approved origin remote URL for this tool
-	// instance. The pin is seeded once per workspace and persisted across
-	// tool rebuilds: a repository's existing origin is seeded on first use
-	// so routine operations never see a redundant pin prompt, but any later
-	// origin transition (new URL after `git init`, or a changed URL, e.g.
-	// after the agent edited .git/config) requires explicit user approval
-	// before remote operations run — and that approval survives a tool
-	// rebuild rather than being re-seeded from the changed origin.
-	var pinMu sync.Mutex
-	var pinnedOrigin string
-	if url, ok := pins.get(absWorkingDir); ok {
-		pinnedOrigin = url
-	} else if url, ok := seedPinnedOrigin(context.Background(), absWorkingDir); ok {
-		pinnedOrigin = url
-		pins.set(absWorkingDir, url)
+	// Origin pins are stored per repository directory in the shared
+	// OriginPinStore (pins), keyed by absolute path. The workspace root is
+	// seeded here for backward compatibility; child repos targeted via the
+	// repo parameter are seeded lazily on first use. A repository's existing
+	// origin is seeded so routine operations never see a redundant pin
+	// prompt, but any later origin transition (new URL after `git init`, or
+	// a changed URL, e.g. after the agent edited .git/config) requires
+	// explicit user approval before remote operations run — and that
+	// approval survives a tool rebuild rather than being re-seeded from the
+	// changed origin.
+	allowMultiple := gitCfg.MultipleReposAllowed()
+	if _, ok := pins.get(absWorkingDir); !ok {
+		if url, ok := seedPinnedOrigin(context.Background(), absWorkingDir); ok {
+			pins.set(absWorkingDir, url)
+		}
 	}
 	pushPolicy := gitCfg.GitPushPolicy()
 	return fantasy.NewAgentTool(
@@ -1214,7 +1215,28 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 				attribute.String("gen_ai.tool.call.arguments", RedactTraceArg(call.Input)),
 			)
 
-			argv, tier, err := validateGitInvocation(params.Subcommand, dropRepeatedSubcommand(params.Subcommand, params.Args), absWorkingDir)
+			// Resolve the target repository. Normalize the selector once
+			// (whitespace-only counts as unset) so these guards agree with
+			// resolveRepoTarget's own trimming. An empty repo uses the
+			// workspace root; a non-empty repo must be a child git
+			// repository and requires multiple-repo support enabled.
+			repoSelector := strings.TrimSpace(params.Repo)
+			if repoSelector != "" && !allowMultiple {
+				return fantasy.NewTextErrorResponse(gitSteerError(fmt.Errorf(
+					"targeting child repositories is disabled; set tools.git.allow_multiple_repos to true to use the repo parameter",
+				)).Error()), nil
+			}
+			repoDir, resolveErr := resolveRepoTarget(absWorkingDir, repoSelector)
+			if resolveErr != nil {
+				return fantasy.NewTextErrorResponse(gitSteerError(resolveErr).Error()), nil
+			}
+			if params.Subcommand == "init" && repoSelector != "" {
+				return fantasy.NewTextErrorResponse(gitSteerError(fmt.Errorf(
+					"git init is only supported for the workspace root, not child repositories",
+				)).Error()), nil
+			}
+
+			argv, tier, err := validateGitInvocation(params.Subcommand, dropRepeatedSubcommand(params.Subcommand, params.Args), repoDir)
 			if err != nil {
 				return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
 			}
@@ -1227,9 +1249,22 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 
 			// Greenfield workspaces may init; everything else requires
 			// an existing repository, and remote operations require the
-			// user-configured origin pin.
-			if err := gitWorkspacePrecondition(ctx, absWorkingDir, params.Subcommand); err != nil {
-				return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
+			// user-configured origin pin. Child repos targeted via the
+			// repo parameter are already validated as repo roots by
+			// resolveRepoTarget, so the workspace precondition only
+			// applies when operating on the workspace root itself.
+			if params.Repo == "" {
+				if err := gitWorkspacePrecondition(ctx, absWorkingDir, params.Subcommand); err != nil {
+					// In multi-repo mode, when the workspace root is not
+					// itself a repository, surface any discovered child
+					// repos so the caller can target one via repo.
+					if allowMultiple && !IsGitRepo(absWorkingDir) {
+						if repos := discoverChildRepos(absWorkingDir); len(repos) > 0 {
+							err = fmt.Errorf("%w; or target a child repo via the repo parameter (discovered: %s)", err, strings.Join(repos, ", "))
+						}
+					}
+					return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
+				}
 			}
 
 			// Origin pin gate: remote operations fail closed without an
@@ -1237,17 +1272,21 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 			// can edit .git/config with its file tools) requires explicit
 			// user approval before the command runs.
 			if params.Subcommand == "push" || params.Subcommand == "pull" || params.Subcommand == "fetch" {
-				pinMu.Lock()
-				currentPin := pinnedOrigin
-				pinMu.Unlock()
-				newPin, err := pinOriginRemote(ctx, absWorkingDir, currentPin, func(url string) (bool, error) {
+				currentPin, hasPin := pins.get(repoDir)
+				if !hasPin {
+					if url, ok := seedPinnedOrigin(ctx, repoDir); ok {
+						pins.set(repoDir, url)
+						currentPin = url
+					}
+				}
+				newPin, err := pinOriginRemote(ctx, repoDir, currentPin, func(url string) (bool, error) {
 					sessionID := GetSessionFromContext(ctx)
 					if sessionID == "" {
 						return false, fmt.Errorf("session ID is required for pinning the repository remote")
 					}
 					return permissions.BypassShortcuts(ctx, permission.CreatePermissionRequest{
 						SessionID:   sessionID,
-						Path:        absWorkingDir,
+						Path:        repoDir,
 						ToolCallID:  call.ID,
 						ToolName:    GitToolName,
 						Action:      "pin",
@@ -1262,10 +1301,7 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 					return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
 				}
 				if newPin != currentPin {
-					pinMu.Lock()
-					pinnedOrigin = newPin
-					pinMu.Unlock()
-					pins.set(absWorkingDir, newPin)
+					pins.set(repoDir, newPin)
 					span.SetAttributes(attribute.String("phosphor.git.origin_pin", newPin))
 				}
 			}
@@ -1276,10 +1312,10 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 			// tracked changes via the HEAD diff.
 			if params.Subcommand == "commit" {
 				gateArgs := []string{"diff", "--cached"}
-				if commitIncludesUnstaged(params.Args) && hasHead(ctx, absWorkingDir) {
+				if commitIncludesUnstaged(params.Args) && hasHead(ctx, repoDir) {
 					gateArgs = []string{"diff", "HEAD"}
 				}
-				if err := gitSecretGate(ctx, absWorkingDir, policy, gateArgs...); err != nil {
+				if err := gitSecretGate(ctx, repoDir, policy, gateArgs...); err != nil {
 					return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
 				}
 			}
@@ -1289,11 +1325,11 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 			// gated even in yolo mode.
 			var pushSource, pushSourceID string
 			if params.Subcommand == "push" {
-				branch, err := pushTargetBranch(ctx, absWorkingDir, argv)
+				branch, err := pushTargetBranch(ctx, repoDir, argv)
 				if err != nil {
 					return fantasy.NewTextErrorResponse(err.Error()), nil
 				}
-				source, err := pushSourceRef(ctx, absWorkingDir, argv)
+				source, err := pushSourceRef(ctx, repoDir, argv)
 				if err != nil {
 					return fantasy.NewTextErrorResponse(err.Error()), nil
 				}
@@ -1301,13 +1337,13 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 				// these commits and the post-approval check below re-verifies
 				// the same ID, so a branch that advances while approval is
 				// pending cannot transmit commits the gates never scanned.
-				sourceID, err := resolveSourceCommit(ctx, absWorkingDir, source)
+				sourceID, err := resolveSourceCommit(ctx, repoDir, source)
 				if err != nil {
 					return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
 				}
 				pushSource, pushSourceID = source, sourceID
-				def := defaultBranch(ctx, absWorkingDir)
-				if gitPushGateTier(tier, branch, def, pushTouchesWorkflows(ctx, absWorkingDir, sourceID, def), pushPolicy) {
+				def := defaultBranch(ctx, repoDir)
+				if gitPushGateTier(tier, branch, def, pushTouchesWorkflows(ctx, repoDir, sourceID, def), pushPolicy) {
 					tier = gitTierGated
 				}
 				span.SetAttributes(attribute.String("phosphor.git.push_target", branch))
@@ -1318,10 +1354,10 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 				// divergent source branch cannot carry a credential past
 				// the gate.
 				gateArgs := []string{"log", "-p"}
-				if base := pushDiffBase(ctx, absWorkingDir, branch, def); base != "" {
+				if base := pushDiffBase(ctx, repoDir, branch, def); base != "" {
 					gateArgs = append(gateArgs, base+".."+sourceID)
 				}
-				if err := gitSecretGate(ctx, absWorkingDir, policy, gateArgs...); err != nil {
+				if err := gitSecretGate(ctx, repoDir, policy, gateArgs...); err != nil {
 					return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
 				}
 			}
@@ -1334,7 +1370,7 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 			slog.Info("Git tool invocation",
 				"subcommand", params.Subcommand,
 				"tier", tier,
-				"repo", absWorkingDir,
+				"repo", repoDir,
 			)
 
 			if tier != gitTierReadOnly {
@@ -1344,7 +1380,7 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 				}
 				req := permission.CreatePermissionRequest{
 					SessionID:   sessionID,
-					Path:        absWorkingDir,
+					Path:        repoDir,
 					ToolCallID:  call.ID,
 					ToolName:    GitToolName,
 					Action:      "execute",
@@ -1369,7 +1405,7 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 			// pending, the gates evaluated commits this push would no longer
 			// transmit. Fail closed instead of pushing unscanned commits.
 			if pushSourceID != "" {
-				if err := verifyPushSourceUnchanged(ctx, absWorkingDir, pushSource, pushSourceID); err != nil {
+				if err := verifyPushSourceUnchanged(ctx, repoDir, pushSource, pushSourceID); err != nil {
 					return fantasy.NewTextErrorResponse(gitSteerError(err).Error()), nil
 				}
 			}
@@ -1385,7 +1421,7 @@ func NewGitTool(permissions permission.Service, workingDir string, gitCfg config
 			if params.Subcommand == "commit" {
 				argv = appendCommitTrailer(argv, gitTraceTrailer(ctx))
 			}
-			out, code, err := gitExec(ctx, absWorkingDir, timeout, argv...)
+			out, code, err := gitExec(ctx, repoDir, timeout, argv...)
 			if err != nil {
 				return fantasy.ToolResponse{}, fmt.Errorf("failed to run git: %w", err)
 			}

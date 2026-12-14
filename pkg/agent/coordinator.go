@@ -1182,8 +1182,10 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 	if ghTooling {
 		// The mediated gh tool runs host-side with the host's GitHub
 		// credential, pinned to the workspace repository via an
-		// approved origin remote and host-injected --repo.
-		allTools = append(allTools, tools.NewGhTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Tools.Gh, c.redactionPolicy, c.originPins, isSubAgent))
+		// approved origin remote and host-injected --repo. The
+		// multi-repo flag is read from the git config section so a
+		// single switch governs both tools.
+		allTools = append(allTools, tools.NewGhTool(c.permissions, c.cfg.WorkingDir(), c.cfg.Config().Tools.Gh, c.redactionPolicy, c.originPins, isSubAgent, c.cfg.Config().Tools.Git.MultipleReposAllowed()))
 	}
 
 	// Add LSP tools if user has configured LSPs or auto_lsp is enabled (nil or true).

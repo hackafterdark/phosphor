@@ -1981,3 +1981,107 @@ func TestGitToolReadOnlyClamp(t *testing.T) {
 	// Branch creation upgrades to local tier and is rejected; listing is not.
 	require.Contains(t, run("branch", []string{"feat/x"}), "read-only")
 }
+func TestGitToolMultiRepoTargeting(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+
+	// The workspace root is a plain parent directory, not a repo itself.
+	workspace := t.TempDir()
+
+	// Create two child repositories, each with a distinguishable file.
+	for _, spec := range []struct{ name, marker string }{
+		{"backend", "backend.txt"},
+		{"frontend", "frontend.txt"},
+	} {
+		dir := filepath.Join(workspace, spec.name)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		_, code, err := gitExec(ctx, dir, 10*time.Second, "init", ".")
+		require.NoError(t, err)
+		require.Equal(t, 0, code)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, spec.marker), []byte("x"), 0o644))
+	}
+
+	perms := &gitPermRecorder{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
+	allow := true
+	tool := NewGitTool(perms, workspace, config.ToolGit{AllowMultipleRepos: &allow}, nil, NewOriginPinStore(), false)
+
+	run := func(params GitParams) string {
+		input, err := json.Marshal(params)
+		require.NoError(t, err)
+		resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "c", Name: GitToolName, Input: string(input)})
+		require.NoError(t, err)
+		return resp.Content
+	}
+
+	// Targeting the backend repo surfaces the backend marker, not frontend.
+	backendOut := run(GitParams{Subcommand: "status", Repo: "backend"})
+	require.Contains(t, backendOut, "backend.txt")
+	require.NotContains(t, backendOut, "frontend.txt")
+
+	// Targeting the frontend repo surfaces the frontend marker.
+	frontendOut := run(GitParams{Subcommand: "status", Repo: "frontend"})
+	require.Contains(t, frontendOut, "frontend.txt")
+	require.NotContains(t, frontendOut, "backend.txt")
+
+	// A repo that does not exist returns a helpful error.
+	missing := run(GitParams{Subcommand: "status", Repo: "nonexistent"})
+	require.Contains(t, missing, "not a git repository")
+
+	// The workspace root is not a repo, so omitting repo fails (guiding the
+	// caller toward the repo parameter).
+	rootOut := run(GitParams{Subcommand: "status"})
+	require.Contains(t, rootOut, "not a git repository")
+}
+
+func TestGitToolMultiRepoDisabledRejectsRepoParam(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+
+	workspace := t.TempDir()
+	dir := filepath.Join(workspace, "backend")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	_, code, err := gitExec(ctx, dir, 10*time.Second, "init", ".")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+
+	perms := &gitPermRecorder{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
+	// allow_multiple_repos explicitly false.
+	allow := false
+	tool := NewGitTool(perms, workspace, config.ToolGit{AllowMultipleRepos: &allow}, nil, NewOriginPinStore(), false)
+
+	input, err := json.Marshal(GitParams{Subcommand: "status", Repo: "backend"})
+	require.NoError(t, err)
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "c", Name: GitToolName, Input: string(input)})
+	require.NoError(t, err)
+	require.Contains(t, resp.Content, "targeting child repositories is disabled")
+}
+func TestGitToolWhitespaceRepoTreatedAsRoot(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "test-session")
+
+	// Workspace root IS a git repository, so treating a whitespace-only
+	// repo selector as "unset" should fall through to the root and succeed.
+	workspace := t.TempDir()
+	_, code, err := gitExec(ctx, workspace, 10*time.Second, "init", ".")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+
+	perms := &gitPermRecorder{Broker: pubsub.NewBroker[permission.PermissionRequest]()}
+	allow := false // multiple repos disabled
+	tool := NewGitTool(perms, workspace, config.ToolGit{AllowMultipleRepos: &allow}, nil, NewOriginPinStore(), false)
+
+	// A whitespace-only repo selector must NOT be rejected as a child-repo
+	// selector; resolveRepoTarget trims it to "" and uses the workspace root.
+	input, err := json.Marshal(GitParams{Subcommand: "status", Repo: "   "})
+	require.NoError(t, err)
+	resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "c", Name: GitToolName, Input: string(input)})
+	require.NoError(t, err)
+	require.NotContains(t, resp.Content, "targeting child repositories is disabled")
+	require.Contains(t, resp.Content, "On branch")
+}

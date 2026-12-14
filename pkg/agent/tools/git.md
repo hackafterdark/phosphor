@@ -6,6 +6,18 @@ on every invocation, and operations are pinned to the repository's `origin`
 remote. The agent can never target another repository, force-push, or read
 credentials directly.
 
+Multiple repositories: when the workspace is a parent directory containing
+several child git repositories (e.g. `backend/` and `frontend/`), pass the
+optional `repo` parameter — a workspace-relative path to the child repo you
+want to operate on, e.g. `{"subcommand": "status", "repo": "backend"}`.
+Omit `repo` to target the workspace root repository. Each targeted repo is
+independent: it needs its own `origin` approval before remote operations
+(push/pull/fetch), and its own push-policy gates apply. This capability is
+controlled by `tools.git.allow_multiple_repos` (default true); set it false
+to restrict the tool to the workspace root only. Discovery never grants
+trust — a repo is only reachable once you name it, and remote ops still
+require the per-repo origin pin.
+
 Allowed subcommands: status, log, diff, show, blame, ls-files, ls-tree,
 shortlog, branch, tag, remote, rev-parse, add, rm, commit, restore,
 checkout, switch, stash, fetch, pull, push, merge, rebase, reset, clean,
