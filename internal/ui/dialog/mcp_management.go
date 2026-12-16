@@ -262,7 +262,10 @@ func (i *MCPServerItem) Finished() bool {
 
 // SetFocused implements list.FilterableItem.
 func (i *MCPServerItem) SetFocused(focused bool) {
-	i.focused = focused
+	if i.focused != focused {
+		i.focused = focused
+		i.Bump()
+	}
 }
 
 // SetMatch implements list.FilterableItem.
@@ -301,13 +304,19 @@ func (i *MCPServerItem) Render(width int) string {
 
 	nameStyle := t.Resource.Name
 
-	line := fmt.Sprintf("%s %s", icon, nameStyle.Render(i.Name))
-	
+	cursor := "  "
+	if i.focused {
+		cursor = "> "
+		nameStyle = t.Dialog.SelectedItem
+	}
+
+	line := fmt.Sprintf("%s%s %s", cursor, icon, nameStyle.Render(i.Name))
+
 	// Add type and status
 	typeInfo := t.Resource.AdditionalText.Render(fmt.Sprintf("[%s]", i.ServerType))
 	statusInfo := t.Resource.StatusText.Render(statusText)
-	
+
 	line = fmt.Sprintf("%s  %s  %s", line, typeInfo, statusInfo)
-	
+
 	return line
 }

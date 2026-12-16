@@ -508,6 +508,8 @@ func (w *AppWorkspace) DisableDockerMCP() error {
 }
 
 func (w *AppWorkspace) RestartMCPServer(ctx context.Context, name string) error {
+	// Close the existing session before reinitializing to avoid leaking it.
+	_ = mcptools.DisableSingle(w.store, name)
 	return mcptools.InitializeSingle(ctx, name, w.store)
 }
 
