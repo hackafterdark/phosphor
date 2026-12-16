@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"os/exec"
 	"strings"
@@ -262,8 +263,8 @@ func initClient(ctx context.Context, cfg *config.ConfigStore, name string, m con
 	// Set initial starting state.
 	updateState(name, StateStarting, nil, nil, Counts{})
 
-	// createSession handles its own timeout internally.
-	session, err := createSession(ctx, name, m, cfg)
+	// Try to create session with retry logic.
+	session, err := createSessionWithRetry(ctx, name, m, cfg)
 	if err != nil {
 		return err
 	}
@@ -294,6 +295,94 @@ func initClient(ctx context.Context, cfg *config.ConfigStore, name string, m con
 	})
 
 	return nil
+}
+
+// createSessionWithRetry attempts to create a session with exponential backoff.
+// Retries on transient errors (connection refused, timeout) but not on config errors.
+func createSessionWithRetry(ctx context.Context, name string, m config.MCPConfig, cfg *config.ConfigStore) (*ClientSession, error) {
+	const maxRetries = 3
+	const baseDelay = 500 * time.Millisecond
+	const maxDelay = 4 * time.Second
+
+	var lastErr error
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		if attempt > 0 {
+			// Calculate exponential backoff delay: 500ms, 1s, 2s, 4s (capped at 4s)
+			delay := time.Duration(math.Pow(2, float64(attempt-1))) * baseDelay
+			if delay > maxDelay {
+				delay = maxDelay
+			}
+			
+			slog.Debug("Retrying MCP connection", "name", name, "attempt", attempt+1, "delay", delay)
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(delay):
+			}
+		}
+
+		session, err := createSession(ctx, name, m, cfg)
+		if err == nil {
+			if attempt > 0 {
+				slog.Info("MCP connection succeeded after retry", "name", name, "attempt", attempt+1)
+			}
+			return session, nil
+		}
+
+		lastErr = err
+
+		// Check if error is transient (retryable) or permanent (config error)
+		if !isTransientError(err) {
+			slog.Debug("MCP connection failed with permanent error, not retrying", "name", name, "error", err)
+			break
+		}
+
+		slog.Debug("MCP connection failed with transient error", "name", name, "attempt", attempt+1, "error", err)
+	}
+
+	return nil, lastErr
+}
+
+// isTransientError checks if an error is transient (worth retrying) or permanent.
+func isTransientError(err error) bool {
+	if err == nil {
+		return false
+	}
+
+	errStr := strings.ToLower(err.Error())
+
+	// Permanent errors (config issues, not worth retrying)
+	permanentPatterns := []string{
+		"command not found",
+		"no such file or directory",
+		"permission denied",
+		"invalid",
+		"unsupported",
+	}
+	for _, pattern := range permanentPatterns {
+		if strings.Contains(errStr, pattern) {
+			return false
+		}
+	}
+
+	// Transient errors (connection issues, worth retrying)
+	transientPatterns := []string{
+		"connection refused",
+		"connection reset",
+		"timeout",
+		"timed out",
+		"network is unreachable",
+		"no route to host",
+		"eof",
+	}
+	for _, pattern := range transientPatterns {
+		if strings.Contains(errStr, pattern) {
+			return true
+		}
+	}
+
+	// Default: assume transient (safer to retry)
+	return true
 }
 
 // DisableSingle disables and closes a single MCP client by name.

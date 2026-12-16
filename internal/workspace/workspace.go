@@ -171,6 +171,8 @@ type Workspace interface {
 	GetMCPPrompt(clientID, promptID string, args map[string]string) (string, error)
 	EnableDockerMCP(ctx context.Context) error
 	DisableDockerMCP() error
+	RestartMCPServer(ctx context.Context, name string) error
+	ToggleMCPServer(ctx context.Context, name string, enabled bool) error
 
 	// Events
 	Subscribe(program *tea.Program)

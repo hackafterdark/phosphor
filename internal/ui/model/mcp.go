@@ -17,9 +17,14 @@ func (m *UI) mcpInfo(width, maxItems int, isSection bool) string {
 	var mcps []mcp.ClientInfo
 	t := m.com.Styles
 
-	for _, mcp := range m.com.Config().MCP.Sorted() {
-		if state, ok := m.mcpStates[mcp.Name]; ok {
+	for _, mcpCfg := range m.com.Config().MCP.Sorted() {
+		if state, ok := m.mcpStates[mcpCfg.Name]; ok {
 			mcps = append(mcps, state)
+		} else if mcpCfg.MCP.Disabled {
+			mcps = append(mcps, mcp.ClientInfo{
+				Name:  mcpCfg.Name,
+				State: mcp.StateDisabled,
+			})
 		}
 	}
 

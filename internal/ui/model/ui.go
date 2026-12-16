@@ -2310,6 +2310,12 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 	case dialog.ActionDisableDockerMCP:
 		m.dialog.CloseDialog(dialog.CommandsID)
 		cmds = append(cmds, m.disableDockerMCP)
+	case dialog.ActionToggleMCPServer:
+		m.dialog.CloseDialog(dialog.MCPManagementID)
+		cmds = append(cmds, m.toggleMCPServer(msg))
+	case dialog.ActionRestartMCPServer:
+		m.dialog.CloseDialog(dialog.MCPManagementID)
+		cmds = append(cmds, m.restartMCPServer(msg))
 	case dialog.ActionInitializeProject:
 		if m.isAgentBusy() {
 			cmds = append(cmds, util.ReportWarn("Agent is busy, please wait before summarizing session..."))
@@ -5010,6 +5016,10 @@ func (m *UI) openDialog(id string) tea.Cmd {
 		if cmd := m.openProviderManagerDialog(); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
+	case dialog.MCPManagementID:
+		if cmd := m.openMCPManagementDialog(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
 	default:
 		// Unknown dialog
 		break
@@ -5577,6 +5587,18 @@ func (m *UI) openSkillsDialog() tea.Cmd {
 	return nil
 }
 
+// openMCPManagementDialog opens the MCP management dialog.
+func (m *UI) openMCPManagementDialog() tea.Cmd {
+	if m.dialog.ContainsDialog(dialog.MCPManagementID) {
+		// Bring to front
+		m.dialog.BringToFront(dialog.MCPManagementID)
+		return nil
+	}
+
+	m.dialog.OpenDialog(dialog.NewMCPManagement(m.com))
+	return nil
+}
+
 // openFilesDialog opens the file picker dialog.
 func (m *UI) openFilesDialog() tea.Cmd {
 	if m.dialog.ContainsDialog(dialog.FilePickerID) {
@@ -6094,6 +6116,34 @@ func (m *UI) disableDockerMCP() tea.Msg {
 	}
 
 	return util.NewInfoMsg("Docker MCP disabled successfully")
+}
+
+func (m *UI) toggleMCPServer(msg dialog.ActionToggleMCPServer) tea.Cmd {
+	return func() tea.Msg {
+		ctx := context.Background()
+		err := m.com.Workspace.ToggleMCPServer(ctx, msg.Name, msg.Enable)
+		if err != nil {
+			return util.NewErrorMsg(fmt.Errorf("failed to toggle MCP server %s: %w", msg.Name, err))
+		}
+		
+		action := "enabled"
+		if !msg.Enable {
+			action = "disabled"
+		}
+		return util.NewInfoMsg(fmt.Sprintf("MCP server %s %s", msg.Name, action))
+	}
+}
+
+func (m *UI) restartMCPServer(msg dialog.ActionRestartMCPServer) tea.Cmd {
+	return func() tea.Msg {
+		ctx := context.Background()
+		err := m.com.Workspace.RestartMCPServer(ctx, msg.Name)
+		if err != nil {
+			return util.NewErrorMsg(fmt.Errorf("failed to restart MCP server %s: %w", msg.Name, err))
+		}
+		
+		return util.NewInfoMsg(fmt.Sprintf("MCP server %s restarted successfully", msg.Name))
+	}
 }
 
 // renderLogo renders the application logo with the given styles and dimensions.

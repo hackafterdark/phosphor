@@ -507,6 +507,23 @@ func (w *AppWorkspace) DisableDockerMCP() error {
 	return w.store.DisableDockerMCP()
 }
 
+func (w *AppWorkspace) RestartMCPServer(ctx context.Context, name string) error {
+	return mcptools.InitializeSingle(ctx, name, w.store)
+}
+
+func (w *AppWorkspace) ToggleMCPServer(ctx context.Context, name string, enabled bool) error {
+	// Persist the disabled state to config.
+	if err := w.store.SetMCPDisabled(name, !enabled); err != nil {
+		return fmt.Errorf("failed to persist MCP server state: %w", err)
+	}
+
+	if enabled {
+		return mcptools.InitializeSingle(ctx, name, w.store)
+	}
+
+	return mcptools.DisableSingle(w.store, name)
+}
+
 // -- Lifecycle --
 
 func (w *AppWorkspace) Subscribe(program *tea.Program) {
