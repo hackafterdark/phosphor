@@ -100,6 +100,7 @@ type (
 		TopK              *int64
 		MinP              *float64
 		PresencePenalty   *float64
+		RepetitionPenalty *float64
 		MaxTokens         *int64
 		MaxThinkingTokens *int64
 	}

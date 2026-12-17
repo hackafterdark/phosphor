@@ -2375,6 +2375,7 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 		currentModel.TopK = msg.TopK
 		currentModel.MinP = msg.MinP
 		currentModel.PresencePenalty = msg.PresencePenalty
+		currentModel.RepetitionPenalty = msg.RepetitionPenalty
 		if msg.MaxTokens != nil {
 			currentModel.MaxTokens = *msg.MaxTokens
 		} else {
