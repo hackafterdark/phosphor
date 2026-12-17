@@ -670,6 +670,18 @@ func (w *ClientWorkspace) DisableDockerMCP() error {
 	return w.client.DisableDockerMCP(context.Background(), w.workspaceID())
 }
 
+func (w *ClientWorkspace) RestartMCPServer(ctx context.Context, name string) error {
+	// For client mode, we need to call the server's restart endpoint
+	// For now, just return a placeholder
+	return fmt.Errorf("restart MCP server not yet implemented for client mode")
+}
+
+func (w *ClientWorkspace) ToggleMCPServer(ctx context.Context, name string, enabled bool) error {
+	// For client mode, we need to call the server's toggle endpoint
+	// For now, just return a placeholder
+	return fmt.Errorf("toggle MCP server not yet implemented for client mode")
+}
+
 // -- Lifecycle --
 
 func (w *ClientWorkspace) Subscribe(program *tea.Program) {

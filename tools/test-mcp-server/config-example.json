@@ -1,0 +1,10 @@
+{
+  "mcp": {
+    "test": {
+      "type": "stdio",
+      "command": "python3",
+      "args": ["tools/test-mcp-server/server.py"],
+      "timeout": 5
+    }
+  }
+}

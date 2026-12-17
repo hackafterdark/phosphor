@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hackafterdark/phosphor/internal/memory"
 	"github.com/stretchr/testify/require"
@@ -32,6 +33,56 @@ func loadManifest(t *testing.T) Manifest {
 	return m
 }
 
+// fixtureTimestamp matches the absolute timestamps in the fixture frontmatter so
+// the seeder can re-stamp them relative to the present.
+var fixtureTimestamp = regexp.MustCompile(`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z`)
+
+// restampDates shifts every absolute timestamp in raw by delta so the corpus
+// stays inside the recency window whenever the suite runs. The fixtures were
+// authored against a fixed date, and the lifecycle ages out anything whose
+// last_used is older than the unused window, so a corpus left at its authored
+// dates silently goes cold and every retrieval bar measures an empty vault.
+// The shift is a single offset applied to every fixture, computed from the
+// newest timestamp across the whole corpus, so the relative ordering between
+// fixtures survives: a thread touched later in the authored past is still
+// touched later after the shift.
+func restampDates(raw []byte, delta time.Duration) []byte {
+	return fixtureTimestamp.ReplaceAllFunc(raw, func(b []byte) []byte {
+		t, err := time.Parse(time.RFC3339, string(b))
+		if err != nil {
+			return b
+		}
+		return []byte(t.Add(delta).UTC().Format(time.RFC3339))
+	})
+}
+
+// corpusNewestTimestamp returns the newest absolute timestamp across every
+// fixture file, which is the anchor the seeding shift is computed from.
+func corpusNewestTimestamp(t *testing.T) time.Time {
+	t.Helper()
+	raws, err := os.ReadDir(CorpusDir)
+	require.NoError(t, err, "the seeded corpus is missing")
+	var newest time.Time
+	for _, de := range raws {
+		if info, err := de.Info(); err != nil || info.IsDir() || !strings.HasSuffix(de.Name(), ".md") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(CorpusDir, de.Name()))
+		require.NoError(t, err)
+		for _, m := range fixtureTimestamp.FindAllString(string(raw), -1) {
+			ts, err := time.Parse(time.RFC3339, m)
+			if err != nil {
+				continue
+			}
+			if ts.After(newest) {
+				newest = ts
+			}
+		}
+	}
+	require.False(t, newest.IsZero(), "the fixtures carry no parseable timestamps")
+	return newest
+}
+
 // seedCorpus copies the seeded vault into dst/entries and returns the ids it placed,
 // so a test can assert on the corpus size rather than trust the file listing.
 func seedCorpus(t *testing.T, dst string) []string {
@@ -41,6 +92,12 @@ func seedCorpus(t *testing.T, dst string) []string {
 
 	raws, err := os.ReadDir(CorpusDir)
 	require.NoError(t, err, "the seeded corpus is missing")
+
+	// One shift for the whole corpus, anchored so the newest authored timestamp
+	// lands a few minutes before now: the recency window then measures the
+	// fixtures as fresh, and their authored ordering between them is untouched.
+	newest := corpusNewestTimestamp(t)
+	delta := time.Now().Sub(newest) - 5*time.Minute
 
 	var ids []string
 	for _, de := range raws {
@@ -55,6 +112,7 @@ func seedCorpus(t *testing.T, dst string) []string {
 		}
 		raw, err := os.ReadFile(filepath.Join(CorpusDir, de.Name()))
 		require.NoError(t, err)
+		raw = restampDates(raw, delta)
 		require.NoError(t, os.WriteFile(filepath.Join(entries, de.Name()), raw, 0o644))
 
 		groups := corpusFileID.FindStringSubmatch(string(raw))
