@@ -188,6 +188,7 @@ func NewModelSettings(com *common.Common) (*ModelSettings, error) {
 		newModelSettingText(com, "top_k", "Top K", "default", formatIntPtr(selected.TopK)),
 		newModelSettingText(com, "min_p", "Min P", "default", formatFloatPtr(selected.MinP)),
 		newModelSettingText(com, "presence_penalty", "Presence Penalty", "default", formatFloatPtr(selected.PresencePenalty)),
+		newModelSettingText(com, "repetition_penalty", "Repetition Penalty", "default", formatFloatPtr(selected.RepetitionPenalty)),
 		newModelSettingText(com, "max_tokens", "Max Tokens", "default", maxTokens),
 		newModelSettingText(com, "max_thinking_tokens", "Max Thinking Tokens", "default", formatIntPtr(selected.MaxThinkingTokens)),
 	)
@@ -364,6 +365,13 @@ func (m *ModelSettings) save() Action {
 				return nil
 			}
 			action.PresencePenalty = &v
+		case "repetition_penalty":
+			v, err := strconv.ParseFloat(raw, 64)
+			if err != nil || math.IsNaN(v) || v < 0 || v > 5 {
+				m.err = "Repetition Penalty must be a number between 0 and 5."
+				return nil
+			}
+			action.RepetitionPenalty = &v
 		case "max_tokens":
 			v, err := strconv.ParseInt(raw, 10, 64)
 			if err != nil || v <= 0 {
