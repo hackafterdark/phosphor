@@ -637,6 +637,13 @@ func drainBackend(t *testing.T, b *Backend) {
 			_ = b.releaseHold(ws.ID, cid)
 		}
 	}
+	// App.Shutdown bounds its cleanup funcs with a deadline and
+	// abandons stragglers (memory watcher flush, vocab seed). Give
+	// any still-running goroutines a moment to finish writing before
+	// the caller's t.TempDir RemoveAll walks the tree — otherwise
+	// they can recreate directories mid-delete and RemoveAll fails
+	// with "directory not empty".
+	time.Sleep(150 * time.Millisecond)
 }
 
 func protoWS(path, dataDir, clientID string) proto.Workspace {
