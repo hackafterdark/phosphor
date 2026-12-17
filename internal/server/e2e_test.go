@@ -18,6 +18,7 @@ import (
 	"github.com/hackafterdark/phosphor/internal/app"
 	"github.com/hackafterdark/phosphor/internal/backend"
 	"github.com/hackafterdark/phosphor/internal/proto"
+	"github.com/hackafterdark/phosphor/pkg/agent/parser"
 	"github.com/hackafterdark/phosphor/pkg/db"
 	"github.com/hackafterdark/phosphor/pkg/message"
 	"github.com/hackafterdark/phosphor/pkg/permission"
@@ -359,6 +360,14 @@ func TestE2E_TwoClientsReceiveSameMessage(t *testing.T) {
 	// workspace id.
 	wsPath := t.TempDir()
 	dataDir := t.TempDir()
+	// The real CreateWorkspace path boots the global custom-query
+	// watcher (a cgo-build fsnotify singleton). It must be torn down
+	// before the temp dirs are removed: registered here, after the
+	// t.TempDir calls, LIFO runs it first, so the watcher is gone
+	// before RemoveAll walks the tree. Left running, its reload
+	// re-creates .phosphor/queries mid-deletion and RemoveAll fails
+	// with "directory not empty".
+	t.Cleanup(parser.CloseWatcher)
 	args := proto.Workspace{Path: wsPath, DataDir: dataDir}
 
 	argsA := args
