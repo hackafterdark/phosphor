@@ -79,7 +79,7 @@ func NewGlobTool(workingDir string) fantasy.AgentTool {
 			if err != nil {
 				return fantasy.NewTextErrorResponse(fmt.Sprintf("error resolving search path: %v", err)), nil
 			}
-			if !filepathext.IsInside(absSearchPath, absWorkingDir) {
+			if !isReadPathAllowed(absSearchPath, absWorkingDir) {
 				return fantasy.NewTextErrorResponse(fmt.Sprintf("Security violation: path %s is outside workspace", absSearchPath)), nil
 			}
 			searchPath = absSearchPath

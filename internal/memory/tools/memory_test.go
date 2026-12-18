@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"charm.land/fantasy"
+	"github.com/hackafterdark/phosphor/internal/home"
 	"github.com/hackafterdark/phosphor/internal/memory"
 	agenttools "github.com/hackafterdark/phosphor/pkg/agent/tools"
 	"github.com/hackafterdark/phosphor/pkg/config"
@@ -31,7 +32,13 @@ func runWriter(t *testing.T, ctx context.Context, tool fantasy.AgentTool, callID
 // report their effect, a parked write surfaces as a proposal, and every
 // successful write ends with the footprint block the agent tunes against.
 func TestWriterDispatchesOpsAndPrintsTheFootprintBlock(t *testing.T) {
-	t.Parallel()
+	// The tool resolves the user-level vault under the home directory. Point
+	// that at a throwaway dir so the test does not depend on the real $HOME
+	// being present and writable. This sets a process-global override, so the
+	// test runs sequentially rather than in parallel with its siblings.
+	home.DirOverride = t.TempDir()
+	t.Cleanup(func() { home.DirOverride = "" })
+
 	dir := t.TempDir()
 	require.NoError(t, memory.EnsureVault(dir))
 	ctx := context.WithValue(context.Background(), agenttools.SessionIDContextKey, "tools-dispatch")

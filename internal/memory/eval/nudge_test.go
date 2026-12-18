@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"charm.land/fantasy"
+	"github.com/hackafterdark/phosphor/internal/home"
 	"github.com/hackafterdark/phosphor/internal/memory"
 	memtools "github.com/hackafterdark/phosphor/internal/memory/tools"
 	agenttools "github.com/hackafterdark/phosphor/pkg/agent/tools"
@@ -83,6 +84,12 @@ func TestEvalNudgeEligibility(t *testing.T) {
 // the bar it has to clear is the shipped 0.7, so a regression anywhere along the
 // chain drops the measured conversion under it.
 func TestEvalNudgeToWriteFunnel(t *testing.T) {
+	// The writer and reader resolve the user-level vault under the home
+	// directory. Point that at a throwaway dir so the test does not depend on
+	// the real $HOME being present and writable.
+	home.DirOverride = t.TempDir()
+	t.Cleanup(func() { home.DirOverride = "" })
+
 	dir := t.TempDir()
 	require.NoError(t, memory.EnsureVault(dir))
 

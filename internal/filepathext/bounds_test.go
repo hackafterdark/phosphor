@@ -155,3 +155,61 @@ func TestIsInside_UncPaths(t *testing.T) {
 	require.False(t, IsInside(remoteBase+`\outside\file.txt`, localWorkspace),
 		"UNC paths must not be compared against a local drive root")
 }
+
+func TestIsInsideAny(t *testing.T) {
+	t.Parallel()
+
+	rootA := t.TempDir()
+	rootB := t.TempDir()
+	rootC := t.TempDir()
+
+	pathInA := filepath.Join(rootA, "a.txt")
+	pathInB := filepath.Join(rootB, "b.txt")
+	pathInC := filepath.Join(rootC, "c.txt")
+
+	tests := []struct {
+		name      string
+		path      string
+		roots     []string
+		expectAny bool
+	}{
+		{
+			name:      "matches first root",
+			path:      pathInA,
+			roots:     []string{rootA, rootB},
+			expectAny: true,
+		},
+		{
+			name:      "matches second root",
+			path:      pathInB,
+			roots:     []string{rootA, rootB},
+			expectAny: true,
+		},
+		{
+			name:      "no match when the containing root is not listed",
+			path:      pathInC,
+			roots:     []string{rootA, rootB},
+			expectAny: false,
+		},
+		{
+			name:      "empty path",
+			path:      "",
+			roots:     []string{rootA},
+			expectAny: false,
+		},
+		{
+			name:      "empty roots",
+			path:      pathInA,
+			roots:     []string{},
+			expectAny: false,
+		},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tt.expectAny, IsInsideAny(tt.path, tt.roots))
+		})
+	}
+}

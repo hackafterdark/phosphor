@@ -103,7 +103,7 @@ func NewLsTool(permissions permission.Service, workingDir string, lsConfig confi
 				return fantasy.NewTextErrorResponse(fmt.Sprintf("error resolving search path: %v", err)), nil
 			}
 
-			if !filepathext.IsInside(absSearchPath, absWorkingDir) {
+			if !isReadPathAllowed(absSearchPath, absWorkingDir) {
 				return fantasy.NewTextErrorResponse(fmt.Sprintf("Security violation: path %s is outside workspace", absSearchPath)), nil
 			}
 			searchPath = absSearchPath

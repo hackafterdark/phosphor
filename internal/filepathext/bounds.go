@@ -40,6 +40,22 @@ func IsInside(absPath, absWorkspace string) bool {
 	return false
 }
 
+// IsInsideAny reports whether absPath is located within any of the provided
+// directory roots. It is useful when a tool should permit its workspace plus
+// a set of additional trusted roots (e.g. toolchain caches). Returns false
+// when absPath is empty or none of the roots contain it.
+func IsInsideAny(absPath string, roots []string) bool {
+	if absPath == "" {
+		return false
+	}
+	for _, root := range roots {
+		if IsInside(absPath, root) {
+			return true
+		}
+	}
+	return false
+}
+
 // caseProbeCache memoizes the probe result per workspace root; the property
 // belongs to the filesystem, not the path, so one probe per root is enough.
 var caseProbeCache sync.Map // string -> bool
