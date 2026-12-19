@@ -660,8 +660,10 @@ func NewBashTool(permissions permission.Service, workingDir string, bashCfg conf
 				startTime := time.Now()
 				bgManager := shell.GetBackgroundShellManager()
 				bgManager.Cleanup()
-				// Use background context so it continues after tool returns
-				bgShell, err := bgManager.Start(ctx, execWorkingDir, absWorkingDir, blockFuncs(ctx, bashCfg), params.Command, params.Description, shell.WithTrustedRoots(trustedRoots), shell.WithProxyEnv(egress.SubprocessProxyEnv()), shell.WithSandboxMode(sandboxMode), shell.WithSandboxLimits(bashCfg.BashSandboxLimits()), shell.WithTimeout(effectiveTimeout))
+				// Detach from the turn context so the job survives after the
+				// tool returns and the run completes. The shell can still be
+				// killed explicitly via job_kill or KillAll.
+				bgShell, err := bgManager.Start(context.WithoutCancel(ctx), execWorkingDir, absWorkingDir, blockFuncs(ctx, bashCfg), params.Command, params.Description, shell.WithTrustedRoots(trustedRoots), shell.WithProxyEnv(egress.SubprocessProxyEnv()), shell.WithSandboxMode(sandboxMode), shell.WithSandboxLimits(bashCfg.BashSandboxLimits()), shell.WithTimeout(effectiveTimeout))
 				if err != nil {
 					return fantasy.ToolResponse{}, fmt.Errorf("error starting background shell: %w", err)
 				}
@@ -723,10 +725,12 @@ func NewBashTool(permissions permission.Service, workingDir string, bashCfg conf
 			// Start synchronous execution with auto-background support
 			startTime := time.Now()
 
-			// Start with detached context so it can survive if moved to background
+			// Detach from the turn context so the shell survives if moved to
+			// background. The waitLoop below still watches the original ctx
+			// for user cancellation (Esc) and kills explicitly.
 			bgManager := shell.GetBackgroundShellManager()
 			bgManager.Cleanup()
-			bgShell, err := bgManager.Start(ctx, execWorkingDir, absWorkingDir, blockFuncs(ctx, bashCfg), params.Command, params.Description, shell.WithTrustedRoots(trustedRoots), shell.WithProxyEnv(egress.SubprocessProxyEnv()), shell.WithSandboxMode(sandboxMode), shell.WithSandboxLimits(bashCfg.BashSandboxLimits()), shell.WithTimeout(effectiveTimeout))
+			bgShell, err := bgManager.Start(context.WithoutCancel(ctx), execWorkingDir, absWorkingDir, blockFuncs(ctx, bashCfg), params.Command, params.Description, shell.WithTrustedRoots(trustedRoots), shell.WithProxyEnv(egress.SubprocessProxyEnv()), shell.WithSandboxMode(sandboxMode), shell.WithSandboxLimits(bashCfg.BashSandboxLimits()), shell.WithTimeout(effectiveTimeout))
 			if err != nil {
 				return fantasy.ToolResponse{}, fmt.Errorf("error starting shell: %w", err)
 			}
