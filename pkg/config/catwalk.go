@@ -76,7 +76,9 @@ func (s *catwalkSync) Get(ctx context.Context) ([]catwalk.Provider, error) {
 		}
 
 		s.result = result
-		throwErr = s.cache.Store(result)
+		if err := s.cache.Store(result); err != nil {
+			slog.Warn("Failed to cache providers, continuing without cache", "error", err)
+		}
 	})
 	return s.result, throwErr
 }

@@ -1110,10 +1110,10 @@ func loadFromConfigPaths(configPaths []string) (*Config, []string, error) {
 	for _, path := range configPaths {
 		data, err := os.ReadFile(path)
 		if err != nil {
-			if os.IsNotExist(err) {
-				continue
+			if !os.IsNotExist(err) {
+				slog.Warn("Config file unreadable, skipping (restrictions in this file will not apply)", "path", path, "error", err)
 			}
-			return nil, nil, fmt.Errorf("failed to open config file %s: %w", path, err)
+			continue
 		}
 		if len(data) == 0 {
 			continue

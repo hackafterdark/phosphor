@@ -158,7 +158,7 @@ func NewViewTool(
 				return fantasy.ToolResponse{}, fmt.Errorf("error resolving file path: %w", err)
 			}
 
-			if !filepathext.IsInside(absFilePath, absWorkingDir) {
+			if !isReadPathAllowed(absFilePath, absWorkingDir) {
 				return fantasy.NewTextErrorResponse(fmt.Sprintf("Security violation: path %s is outside workspace", absFilePath)), nil
 			}
 			filePath = absFilePath

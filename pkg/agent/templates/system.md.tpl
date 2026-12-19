@@ -186,8 +186,8 @@ Memory files store commands, preferences, and codebase info. Update them when yo
 - Read files before editing
 - Always use absolute paths for file operations (editing, reading, writing)
 - Use Agent tool for complex searches
-- Run tools in parallel when safe (no dependencies)
-- When making multiple independent bash calls, send them in a single message with multiple tool calls for parallel execution
+- Run independent read-only tools (grep, view, glob, ls, fetch) together in one message; they execute concurrently.
+- Bash commands run sequentially: sending several in one message does not run them in parallel, it only avoids extra round-trips.
 - Summarize tool output for user (they don't see it)
 - Never use `curl` through the bash tool it is not allowed use the fetch tool instead.
 {{- if or .GitTooling .GhTooling }}
