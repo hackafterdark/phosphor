@@ -808,6 +808,15 @@ func NewBashTool(permissions permission.Service, workingDir string, bashCfg conf
 				return fantasy.WithResponseMetadata(fantasy.NewTextResponse(stdout), metadata), nil
 			}
 
+			// Race guard: if the context was also cancelled at the same
+			// tick the timeout fired, Go's select picks randomly. Prefer
+			// the cancellation — kill the shell so we don't leave a job
+			// running whose owner already recorded a cancel error.
+			if ctx.Err() != nil {
+				bgManager.Kill(bgShell.ID)
+				return fantasy.ToolResponse{}, ctx.Err()
+			}
+
 			// Still running - keep as background job
 			metadata := BashResponseMetadata{
 				StartTime:        startTime.UnixMilli(),
