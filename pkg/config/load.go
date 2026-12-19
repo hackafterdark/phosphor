@@ -1111,7 +1111,7 @@ func loadFromConfigPaths(configPaths []string) (*Config, []string, error) {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			if !os.IsNotExist(err) {
-				slog.Debug("Could not read config file, skipping", "path", path, "error", err)
+				slog.Warn("Config file unreadable, skipping (restrictions in this file will not apply)", "path", path, "error", err)
 			}
 			continue
 		}
