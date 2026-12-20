@@ -299,6 +299,8 @@ func (h *e2eHarness) getPendingPermissions(t *testing.T, ctx context.Context, wo
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, "no-store", resp.Header.Get("Cache-Control"),
+		"pending permissions must not be cached")
 	var out proto.PermissionPendingResponse
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
 	return out

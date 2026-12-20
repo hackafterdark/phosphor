@@ -1138,6 +1138,7 @@ func (c *controllerV1) handleGetWorkspacePermissionsPending(w http.ResponseWrite
 		c.handleError(w, r, err)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	jsonEncode(w, proto.PermissionPendingResponse{Pending: pending})
 }
 
