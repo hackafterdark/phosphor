@@ -4135,14 +4135,12 @@ const docTemplate = `{
             "enum": [
                 "collapsed",
                 "short",
-                "full",
-                "collapsed"
+                "full"
             ],
             "x-enum-varnames": [
                 "ToolOutputCollapsed",
                 "ToolOutputShort",
-                "ToolOutputFull",
-                "DefaultToolOutputMode"
+                "ToolOutputFull"
             ]
         },
         "config.ToolSearchConfig": {
@@ -5025,10 +5023,8 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "content": {
-                    "type": "array",
-                    "items": {
-                        "type": "integer"
-                    }
+                    "type": "string",
+                    "format": "byte"
                 },
                 "result": {
                     "$ref": "#/definitions/proto.SkillReadResult"

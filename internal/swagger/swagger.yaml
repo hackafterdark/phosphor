@@ -1224,13 +1224,11 @@ definitions:
     - collapsed
     - short
     - full
-    - collapsed
     type: string
     x-enum-varnames:
     - ToolOutputCollapsed
     - ToolOutputShort
     - ToolOutputFull
-    - DefaultToolOutputMode
   config.ToolSearchConfig:
     properties:
       enabled:
@@ -1840,9 +1838,8 @@ definitions:
   proto.ReadSkillResponse:
     properties:
       content:
-        items:
-          type: integer
-        type: array
+        format: byte
+        type: string
       result:
         $ref: '#/definitions/proto.SkillReadResult'
     type: object

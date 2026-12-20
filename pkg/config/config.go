@@ -505,8 +505,10 @@ const (
 	ToolOutputFull ToolOutputMode = "full"
 )
 
-// DefaultToolOutputMode is the mode used when nothing is configured.
-const DefaultToolOutputMode = ToolOutputCollapsed
+// DefaultToolOutputMode is the mode used when nothing is configured. It is
+// a var rather than a const alias so swaggo does not collect it as an extra
+// (duplicate-valued) member of the ToolOutputMode enum.
+var DefaultToolOutputMode = ToolOutputCollapsed
 
 // ToolOutputDisplayModes lists the valid modes in display order.
 var ToolOutputDisplayModes = []ToolOutputMode{
