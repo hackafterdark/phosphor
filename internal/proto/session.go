@@ -35,3 +35,8 @@ type Todo struct {
 	Status     string `json:"status"`
 	ActiveForm string `json:"active_form"`
 }
+
+// RenameSessionRequest represents a request to rename a session.
+type RenameSessionRequest struct {
+	Title string `json:"title"`
+}

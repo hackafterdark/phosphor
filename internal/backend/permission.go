@@ -58,3 +58,37 @@ func (b *Backend) GetPermissionsSkip(workspaceID string) (bool, error) {
 
 	return ws.Permissions.SkipRequests(), nil
 }
+
+// GetPendingPermissions returns the permission request(s) currently waiting
+// for a decision in the given workspace. Returns an empty (non-nil) slice
+// when nothing is pending. Uses a type assertion because the ability to
+// report pending state is optional on permission.Service.
+func (b *Backend) GetPendingPermissions(workspaceID string) ([]proto.PermissionRequest, error) {
+	ws, err := b.GetWorkspace(workspaceID)
+	if err != nil {
+		return nil, err
+	}
+
+	q, ok := ws.Permissions.(permission.PendingQuerier)
+	if !ok {
+		return []proto.PermissionRequest{}, nil
+	}
+
+	active := q.ActiveRequest()
+	if active == nil {
+		return []proto.PermissionRequest{}, nil
+	}
+
+	return []proto.PermissionRequest{
+		{
+			ID:          active.ID,
+			SessionID:   active.SessionID,
+			ToolCallID:  active.ToolCallID,
+			ToolName:    active.ToolName,
+			Description: active.Description,
+			Action:      active.Action,
+			Params:      active.Params,
+			Path:        active.Path,
+		},
+	}, nil
+}

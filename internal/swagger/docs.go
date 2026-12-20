@@ -10,8 +10,8 @@ const docTemplate = `{
         "description": "{{escape .Description}}",
         "title": "{{.Title}}",
         "contact": {
-            "name": "Phosphor",
-            "url": "https://github.com/hackafterdark/phosphor"
+            "name": "HackAfterDark",
+            "url": "https://hackafterdark.com"
         },
         "license": {
             "name": "MIT",
@@ -303,8 +303,8 @@ const docTemplate = `{
                     }
                 ],
                 "responses": {
-                    "200": {
-                        "description": "OK"
+                    "202": {
+                        "description": "Accepted"
                     },
                     "400": {
                         "description": "Bad Request",
@@ -314,6 +314,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/proto.Error"
                         }
@@ -460,6 +466,47 @@ const docTemplate = `{
                     "agent"
                 ],
                 "summary": "Cancel agent session",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "sid",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/workspaces/{id}/agent/sessions/{sid}/generate-title": {
+            "post": {
+                "tags": [
+                    "agent"
+                ],
+                "summary": "Generate title for session",
                 "parameters": [
                     {
                         "type": "string",
@@ -1093,6 +1140,62 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/workspaces/{id}/current-session": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "workspaces"
+                ],
+                "summary": "Set current session for a client",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Client ID (UUID)",
+                        "name": "client_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "description": "Current session selection",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/proto.CurrentSession"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/proto.Error"
                         }
@@ -1873,12 +1976,55 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "200": {
-                        "description": "OK"
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/proto.PermissionGrantResponse"
+                        }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/proto.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/workspaces/{id}/permissions/pending": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "permissions"
+                ],
+                "summary": "Get pending permissions",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/proto.PermissionPendingResponse"
                         }
                     },
                     "404": {
@@ -2587,6 +2733,228 @@ const docTemplate = `{
                     }
                 }
             }
+        },
+        "/workspaces/{id}/sessions/{sid}/rename": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sessions"
+                ],
+                "summary": "Rename session",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "sid",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Rename request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/proto.RenameSessionRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/workspaces/{id}/sessions/{sid}/stateless": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sessions"
+                ],
+                "summary": "Update session stateless status",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "sid",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Stateless update request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/proto.UpdateStatelessRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/workspaces/{id}/skills": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "skills"
+                ],
+                "summary": "List visible skills",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/proto.SkillInfo"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/workspaces/{id}/skills/read": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "skills"
+                ],
+                "summary": "Read skill content",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Read skill request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/proto.ReadSkillRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/proto.ReadSkillResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    }
+                }
+            }
         }
     },
     "definitions": {
@@ -2661,6 +3029,95 @@ const docTemplate = `{
                 }
             }
         },
+        "config.AgentConfig": {
+            "type": "object",
+            "properties": {
+                "active_profile": {
+                    "description": "ActiveProfile is the name of the active prompt/governance profile to load.",
+                    "type": "string"
+                },
+                "bash_timeout_sec": {
+                    "description": "BashTimeoutSec is the default per-command wall-clock timeout for the\nbash tool, in seconds. A value of 0 means use the built-in default\n(300); a negative value disables the timeout entirely, so a command\n(for example a hung test suite or a build waiting on the network)\nmay run indefinitely. A positive value caps every bash command at\nthat many seconds unless the call overrides it with its own timeout.",
+                    "type": "integer"
+                },
+                "disable_goal_watchdog": {
+                    "description": "DisableGoalWatchdog turns the watchdog off entirely, restoring the\nold purely edge-triggered goal behavior where a stalled session\nwaits for a manual /goal resume.",
+                    "type": "boolean"
+                },
+                "enable_reflection": {
+                    "description": "EnableReflection toggles self-critique reflection after each LLM\nresponse. When true, the agent reviews its output against the\ncritical_rules and performs a mandatory self-correction pass before\nyielding the final answer.",
+                    "type": "boolean"
+                },
+                "goal_watchdog_interval_seconds": {
+                    "description": "GoalWatchdogIntervalSeconds is the delay between goal watchdog\nsweeps. The watchdog periodically finds sessions that still hold an\nactive goal but are running nothing (process restarted, a\ncontinuation goroutine died, an error left the session idle) and\nre-arms them. A value of 0 means use the built-in default (30\nseconds).",
+                    "type": "integer"
+                },
+                "max_consecutive_errors": {
+                    "description": "MaxConsecutiveErrors is how many continuation turns in a row a goal\nmay fail before the goal runtime auto-pauses it and asks for\nreview. Transient failures (rate limits, 5xx, network errors) are\nretried with exponential backoff up to this limit; permanent\nfailures pause immediately. A value of 0 means use the built-in\ndefault (5); a negative value disables the cap (retry transient\nerrors indefinitely, still bounded by max_continuations).",
+                    "type": "integer"
+                },
+                "max_consecutive_tool_failures": {
+                    "description": "MaxConsecutiveToolFailures is how many consecutive failures of the\nsame tool the loop guard tolerates before stopping the run. A value\nof 0 means use the built-in default (2); a negative value disables\nthe guard (tool failures never halt the run). Interactive sessions\ncan keep the tight default because a human can steer; headless runs\nuse MaxConsecutiveToolFailuresHeadless instead.",
+                    "type": "integer"
+                },
+                "max_consecutive_tool_failures_headless": {
+                    "description": "MaxConsecutiveToolFailuresHeadless is the same budget for headless\nand unattended runs (` + "`" + `phosphor run` + "`" + `, scheduled jobs): iterative\ndebugging (build, test, edit, retry) legitimately fails several\ntimes in a row with no human to steer. A value of 0 means use the\nbuilt-in default (8); a negative value disables the guard.",
+                    "type": "integer"
+                },
+                "max_continuations": {
+                    "description": "MaxContinuations caps the number of synthetic continuation turns the\ngoal runtime may start for a single active goal before the goal is\nauto-paused and the user is asked to review progress and resume. A\nvalue of 0 means use the built-in default (25); a negative value\ndisables the budget entirely (unlimited). This is the guardrail that\nstops a goal that never calls update_goal from burning tokens forever.",
+                    "type": "integer"
+                },
+                "max_tokens_continuations": {
+                    "description": "MaxTokensContinuations caps the number of automatic continuation turns\nthe agent may start after a step ends with FinishReasonMaxTokens - the\nmodel ran out of its output/thinking token budget mid-generation\nrather than choosing to end its turn. Each continuation costs a full\nmodel round trip, so this is a separate, independently tunable budget\nfrom the unrelated forced-stop continuation (see pkg/agent/runid.go),\nwhich recovers from a different condition (a raw ChatML control token\nforcing generation to stop). A value of 0 means use the built-in\ndefault (2); a negative value disables the budget entirely (unlimited\ncontinuations).",
+                    "type": "integer"
+                },
+                "max_turns": {
+                    "description": "MaxTurns caps the number of tool-use turns per prompt. A value of 0\nmeans no limit. This prevents runaway agent loops on complex tasks.",
+                    "type": "integer"
+                },
+                "microcompaction": {
+                    "description": "MicroCompaction elides stale tool outputs from the cold zone of the\ntranscript before they are sent to the model. When nil, the pass is\ndisabled.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/config.MicroCompactionConfig"
+                        }
+                    ]
+                },
+                "structural_search_languages": {
+                    "description": "StructuralSearchLanguages restricts which languages appear in the\nstructural_search tool description in the system prompt. When empty,\nall supported languages are listed. Setting a non-empty list causes\nonly those languages (by canonical name) to be shown, saving tokens\nfor projects that work with a limited set of languages.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "tool_search": {
+                    "description": "ToolSearch defers MCP tool schemas out of the advertised tool list and\ndiscovers them on demand through the tool_search tool. When nil, MCP\ntools are advertised directly as before.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/config.ToolSearchConfig"
+                        }
+                    ]
+                }
+            }
+        },
+        "config.AllowedEgressConfig": {
+            "type": "object",
+            "properties": {
+                "discord": {
+                    "type": "boolean"
+                },
+                "http": {
+                    "type": "boolean"
+                },
+                "slack": {
+                    "type": "boolean"
+                },
+                "telegram": {
+                    "type": "boolean"
+                }
+            }
+        },
         "config.Attribution": {
             "type": "object",
             "properties": {
@@ -2675,6 +3132,17 @@ const docTemplate = `{
                 }
             }
         },
+        "config.AuthConfig": {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
         "config.Completions": {
             "type": "object",
             "properties": {
@@ -2682,6 +3150,95 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "max_items": {
+                    "type": "integer"
+                }
+            }
+        },
+        "config.EgressIsolationConfig": {
+            "type": "object",
+            "properties": {
+                "allowed_hosts": {
+                    "description": "AllowedHosts is the egress destination allowlist the broker enforces. Deny-by-\ndefault: an empty list permits no destination.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "ca_bundle": {
+                    "description": "CABundle is a path to extra trust anchors the broker uses when dialing\nupstream (corporate TLS-intercepting proxies present their own CA).\nReserved for a future release: validated at load, no effect until the\nbroker's TLS dialers consult it.",
+                    "type": "string"
+                },
+                "default_policy": {
+                    "description": "DefaultPolicy controls behavior when AllowedHosts is empty. Empty or \"deny\"\npreserves the fail-closed default (deny all); \"allow\" opts into open egress\nwith only the blocklist and protocol guards applied.",
+                    "type": "string"
+                },
+                "denied_hosts": {
+                    "description": "DeniedHosts is the egress destination blocklist. Checked before AllowedHosts,\nso a host matching both is denied. Uses the same glob/subdomain matching as\nAllowedHosts.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "deny_private_ips": {
+                    "description": "DenyPrivateIPs refuses literal-IP destinations in the loopback/private/link-\nlocal/metadata ranges even if allowlisted. Tri-state: nil means enabled.",
+                    "type": "boolean"
+                },
+                "enabled": {
+                    "description": "Enabled turns the tier on. Off by default (an explicit opt-in).",
+                    "type": "boolean"
+                },
+                "https_only": {
+                    "description": "HTTPSOnly rejects any egress scheme other than https at the broker. Tri-state:\nnil means enabled.",
+                    "type": "boolean"
+                },
+                "max_body_bytes": {
+                    "description": "MaxBodyBytes bounds the request body the broker buffers to resolve sentinels.\nZero means the built-in default.",
+                    "type": "integer"
+                },
+                "route_subprocesses": {
+                    "description": "RouteSubprocesses makes the bash child process inherit the broker as\nHTTP_PROXY/HTTPS_PROXY so a network-allowed CLI's egress is gated by the\ndestination allowlist. Only effective when Enabled is on. Tri-state: nil means\nenabled.",
+                    "type": "boolean"
+                },
+                "seal_detected_secrets": {
+                    "description": "SealDetectedSecrets makes the read path emit a sealed sentinel (rather than the\nplain non-reusable one) for a detected credential, so the agent can still\nround-trip it through the broker. Only effective when Enabled is on. Tri-state:\nnil means enabled.",
+                    "type": "boolean"
+                },
+                "upstream_proxy": {
+                    "description": "UpstreamProxy chains the broker's egress through a corporate proxy (CONNECT\nforwarding). Reserved for a future release: the value is validated and stored\nbut has no effect until upstream chaining is implemented. Credentials must\narrive via file/secret reference — inline user:pass@ userinfo is rejected at\nload so it can never leak into stored config.",
+                    "type": "string"
+                }
+            }
+        },
+        "config.FullTextIndex": {
+            "type": "object",
+            "properties": {
+                "auto_index": {
+                    "description": "AutoIndex is tri-state: when nil it follows Enabled (turning the\nfeature on also keeps the index fresh automatically, since tree-sitter\nindexing is cheap); set it explicitly to true/false to override.",
+                    "type": "boolean"
+                },
+                "debounce_ms": {
+                    "type": "integer"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "exclude_patterns": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "index_documents": {
+                    "description": "IndexDocuments is tri-state: when nil, office documents (PDF, DOCX,\nXLSX, PPTX) are extracted and indexed into docs_fts; set it to false to\nkeep treating them as binary and skip them outright.",
+                    "type": "boolean"
+                },
+                "max_concurrent": {
+                    "type": "integer"
+                },
+                "max_file_size": {
+                    "type": "integer"
+                },
+                "yield_every": {
                     "type": "integer"
                 }
             }
@@ -2695,6 +3252,10 @@ const docTemplate = `{
                 },
                 "matcher": {
                     "description": "Regex pattern tested against the tool name. Empty means match all.",
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Friendly display name shown in the TUI. Falls back to Command when empty.",
                     "type": "string"
                 },
                 "timeout": {
@@ -2753,6 +3314,107 @@ const docTemplate = `{
             "type": "object",
             "additionalProperties": {
                 "$ref": "#/definitions/config.LSPConfig"
+            }
+        },
+        "config.LandingComponentConfig": {
+            "type": "object",
+            "properties": {
+                "hidden": {
+                    "description": "Hidden controls whether the component is hidden from the landing screen.\nDefaults to false (visible).",
+                    "type": "boolean"
+                },
+                "id": {
+                    "description": "ID is the unique identifier for the component.",
+                    "type": "string"
+                },
+                "max_items": {
+                    "description": "MaxItems limits the number of items shown (applies to Recent Sessions).",
+                    "type": "integer"
+                }
+            }
+        },
+        "config.LandingConfig": {
+            "type": "object",
+            "properties": {
+                "components": {
+                    "description": "Components defines the components to show on the landing screen.\nComponents are visible by default; use ` + "`" + `hidden` + "`" + ` to opt out.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/config.LandingComponentConfig"
+                    }
+                },
+                "gap": {
+                    "description": "Gap is the horizontal space between columns.",
+                    "type": "integer"
+                },
+                "max_columns": {
+                    "description": "MaxColumns is the maximum number of columns to use for the layout.",
+                    "type": "integer"
+                },
+                "min_col_width": {
+                    "description": "MinColWidth is the minimum width per column before stacking.",
+                    "type": "integer"
+                },
+                "vertical_gap": {
+                    "description": "VerticalGap is the number of blank lines between components in the same column.",
+                    "type": "integer"
+                }
+            }
+        },
+        "config.LogFilter": {
+            "type": "object",
+            "properties": {
+                "field": {
+                    "description": "Field is the JSON key in the log entry to match against (e.g.,\n\"msg\", \"source\", or any custom key).",
+                    "type": "string"
+                },
+                "pattern": {
+                    "description": "Pattern is a regular expression applied to the field value. Entries\nwhere the field matches this pattern are excluded from logging.",
+                    "type": "string"
+                }
+            }
+        },
+        "config.LoggingOptions": {
+            "type": "object",
+            "properties": {
+                "compress": {
+                    "description": "Compress enables gzip compression of rotated log files.\nDefault: false.",
+                    "type": "boolean"
+                },
+                "enabled": {
+                    "description": "Enabled controls whether logging is active. Default: false (safe).",
+                    "type": "boolean"
+                },
+                "filters": {
+                    "description": "Filters are regex patterns applied to log entries. Entries matching\nany filter pattern are excluded from the log output. Each filter is\na JSON object with \"field\" and \"pattern\" keys, e.g.:\n[{\"field\": \"msg\", \"pattern\": \".*password.*\"}].",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/config.LogFilter"
+                    }
+                },
+                "level": {
+                    "description": "Level sets the slog log level. Options: \"off\", \"info\", \"debug\".\nDefault: \"info\".",
+                    "type": "string"
+                },
+                "max_age_days": {
+                    "description": "MaxAgeDays is the maximum number of days to retain old log files.\nDefault: 30.",
+                    "type": "integer"
+                },
+                "max_backups": {
+                    "description": "MaxBackups is the maximum number of old log files to retain.\nDefault: 0, which lumberjack treats as \"keep all old files\";\nthey are only pruned once older than MaxAgeDays. Set a small\nnumber (e.g. 5) to bound disk usage regardless of age.",
+                    "type": "integer"
+                },
+                "max_size_mb": {
+                    "description": "MaxSizeMB is the maximum size of a single log file in megabytes\nbefore rotation. Default: 10.",
+                    "type": "integer"
+                },
+                "source_levels": {
+                    "description": "SourceLevels sets a minimum log level per third-party package\npath prefix, e.g. {\"github.com/charmbracelet/x/powernap/pkg/transport\":\n\"info\"} keeps LSP transport chatter out of debug logs. These are\nmerged over the built-in defaults, so an entry can also\nre-enable a source that is gated by default.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                }
             }
         },
         "config.MCPConfig": {
@@ -2825,9 +3487,206 @@ const docTemplate = `{
                 "$ref": "#/definitions/config.MCPConfig"
             }
         },
+        "config.Memory": {
+            "type": "object",
+            "properties": {
+                "adaptive": {
+                    "description": "Adaptive lets the learned per-bucket layer shape around the dial.",
+                    "type": "boolean"
+                },
+                "allow_non_primary_writes": {
+                    "description": "AllowNonPrimaryWrites is the only loosening of the primary-context write fence;\noff by default so a subagent or cron run cannot contaminate the shared vault.",
+                    "type": "boolean"
+                },
+                "ask": {
+                    "description": "Ask is the one dial most people ever touch: the write-approval posture.",
+                    "type": "string"
+                },
+                "auto_index": {
+                    "description": "AutoIndex is tri-state; when nil it follows Enabled so the derived index\nstays fresh whenever the feature is on.",
+                    "type": "boolean"
+                },
+                "auto_promote": {
+                    "description": "AutoPromote is the tri-state gate on the hot_score path into the injected\nwindow. On when unset, because promotion is index arithmetic and spends no\nmodel call. Set it false and Tier A becomes pins-only, which is the posture\nto pull into while hand-tuning a vault or when you do not want the recall\nsignal steering the standing window.",
+                    "type": "boolean"
+                },
+                "auto_promote_min_trust": {
+                    "description": "AutoPromoteMinTrust is the trust floor the automatic path must clear no matter\nhow hot a non-pinned entry runs. Only user confirmation raises trust to 0.8\nabove the unreviewed 0.5 default, so the shipped floor means unreviewed\ncontent structurally cannot self-inject into every prompt. 0 means unset.",
+                    "type": "number"
+                },
+                "auto_promote_share_pct": {
+                    "description": "AutoPromoteSharePct caps the percent of max_inject_bytes the automatic\n(non-pinned) entries may claim between them, leaving the rest to pins, so a\nrecall-flood can never evict the curated pinned window no matter how high it\nscores. 0 means unset; values at or above 100 remove the cap.",
+                    "type": "integer"
+                },
+                "budgets": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "confirm": {
+                    "description": "Confirm/Ignore/Untunable name categories from a CLOSED menu (memory.Categories).\nA value off the menu is a load-time validation error with a \"did you mean\",\nnever a silent no-op, so a typo cannot leave a user believing they are protected.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "cross_session": {
+                    "description": "CrossSession decides whether recall may pull labelled distillates from other\nsessions. The working set (todos/goal/plan) is a hard fence regardless.",
+                    "type": "string"
+                },
+                "distill": {
+                    "description": "Distill is the off-by-default tri-state for end-of-session distillation: when\nthe summarizer runs, it may additionally emit candidate Tier-B memories as a\nside product so decisions survive window compaction. Off unless set true, so\nthe shipped build spends no model token on it and proposes nothing. When on,\nit proposes pending drafts only and is skipped below RateLimitFloorPct.",
+                    "type": "boolean"
+                },
+                "enabled": {
+                    "description": "Enabled is tri-state: nil means on-by-default, so the feature ships enabled\nand only an explicit false turns it off.",
+                    "type": "boolean"
+                },
+                "human_edits": {
+                    "description": "HumanEdits decides whether a human edit to an entry body overrides the agent's.",
+                    "type": "string"
+                },
+                "ignore": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "integrity": {
+                    "description": "Integrity seals each memory entry with a keyed digest so the index can refuse\nto inject or recall a row whose machine-authored content was changed outside a\nsystem write. It is on by default: the tamper-evidence it gives the SQLite\ncopy is what makes the derived index safe to trust beside the markdown, and\nthe derived index lives in the workspace where anything that can write the\nproject can write it. Turning it on mints a signing key whose safekeeping is\nthe operator's (export it with /memory key and store it like any other\nsecret, since losing it oracles the seal); the first creation is announced so\nthe recovery phrase gets taken. Existing entries are sealed once, the first\ntime their bank is opened under the seal. Set it false to opt out.",
+                    "type": "boolean"
+                },
+                "max_asks_per_turn": {
+                    "description": "MaxAsksPerTurn caps how many confirmations a single turn may raise so a\ncautious agent cannot become a parrot that blocks the task.",
+                    "type": "integer"
+                },
+                "max_inject_bytes": {
+                    "description": "Token/lean caps: the always-injected block is byte-capped so memory can never\nout-grow its share of the window regardless of corpus size.",
+                    "type": "integer"
+                },
+                "max_unused_days": {
+                    "type": "integer"
+                },
+                "min_samples": {
+                    "description": "MinSamples is the cold-start floor: a bucket stays conservative until it has\nthis many feedback events.",
+                    "type": "integer"
+                },
+                "proactive_recall": {
+                    "description": "ProactiveRecall decides whether a session start also pays a small names-only\nactive-threads hint so a keyword-less \"continue where I left off\" resolves.",
+                    "type": "string"
+                },
+                "promote_threshold": {
+                    "type": "number"
+                },
+                "prose": {
+                    "description": "Prose is the kill switch for the write-time keyword/tag enrichment behind the\nphosphor_prose build gate. Only meaningful in a build made with\n-tags phosphor_prose; the default build runs the deterministic stand-in\nregardless, so nil simply means \"on if this binary linked the runtime\".",
+                    "type": "boolean"
+                },
+                "provider": {
+                    "description": "Provider selects the active backend. Only \"builtin\" ships; \"off\" disables.",
+                    "type": "string"
+                },
+                "rate_limit_floor_pct": {
+                    "type": "number"
+                },
+                "related_min_confidence": {
+                    "description": "RelatedMinConfidence is the relevance floor below which a cross-session hit is\nmentioned rather than auto-pulled.",
+                    "type": "number"
+                },
+                "thread_hint_lines": {
+                    "description": "ThreadHintLines caps the names-only hint; nil keeps the built-in default.",
+                    "type": "integer"
+                },
+                "untunable": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "write_retries": {
+                    "description": "WriteRetries is how often a contended memory write is replayed after the\nindex reports the lock held elsewhere, with backoff between attempts. Raise\nit on a shared or slow disk where several Phosphor instances index the same\nworkspace; lower it to fail a contended write fast.",
+                    "type": "integer"
+                }
+            }
+        },
+        "config.MicroCompactionConfig": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "description": "Enabled toggles the microcompaction pass. Default: true (shipped on).\nAn unset value is on; set it to false to opt out.",
+                    "type": "boolean"
+                },
+                "retention_turns": {
+                    "description": "RetentionTurns is the number of most recent conversation turns kept\nuntouched as the hot zone. Only tool outputs older than the hot zone\nare ever elided. A value of 0 means use the built-in default (8).",
+                    "type": "integer"
+                },
+                "threshold": {
+                    "description": "Threshold is the fraction of the context window at which elision\nstarts. Elision stays off until usage crosses this fraction, so short\nsessions never pay any rewriting. Values outside (0, 1] fall back to\nthe built-in default (0.5).",
+                    "type": "number"
+                }
+            }
+        },
+        "config.Observability": {
+            "type": "object",
+            "properties": {
+                "capture_input_messages": {
+                    "description": "CaptureInputMessages, when true, records the full chat history sent to\nthe model as the gen_ai.input.messages attribute on LLM spans. Default\nis false — this attribute may contain PII and should only be enabled\nwith explicit opt-in.",
+                    "type": "boolean"
+                },
+                "capture_output_messages": {
+                    "description": "CaptureOutputMessages, when true, records the model's response as the\ngen_ai.output.messages attribute on LLM spans. Default is false — this\nattribute may contain PII and should only be enabled with explicit opt-in.",
+                    "type": "boolean"
+                },
+                "endpoint": {
+                    "description": "Endpoint is the OTLP endpoint to export traces and metrics to.\nWhen empty, OTel is disabled (no-op).",
+                    "type": "string"
+                },
+                "memory_buffer": {
+                    "description": "MemoryBuffer, when greater than zero, keeps the last N completed spans\nin an in-process ring buffer that the phosphor_trace tool reads back.\nEach entry is a compact summary (name, nesting, duration, status, a few\nkey attributes), so the cost is on the order of tens of kilobytes for\ntypical sizes. Off when unset.",
+                    "type": "integer"
+                },
+                "open_inference": {
+                    "description": "OpenInference, when true, adds OpenInference (llm.*) attributes alongside\nthe standard gen_ai.* attributes on LLM spans. This is useful for\ncompatibility with backends like Arize Phoenix that use the OpenInference\nattribute convention. Default is false.",
+                    "type": "boolean"
+                },
+                "protocol": {
+                    "description": "Protocol is the OTLP transport protocol: \"grpc\" (default) or \"http/protobuf\".",
+                    "type": "string"
+                },
+                "resource_attributes": {
+                    "description": "ResourceAttributes are additional attributes to attach to OTel spans and metrics.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "sampling_rate": {
+                    "description": "SamplingRate is the trace sampling rate between 0.0 and 1.0.",
+                    "type": "number"
+                },
+                "sensitive_mcp_servers": {
+                    "description": "SensitiveMCPServers lists MCP server names whose tool results should\nbe redacted from OTel traces to prevent leakage of credentials,\nsecrets, or other sensitive data.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "service_name": {
+                    "description": "ServiceName is the name of the service in the OTel resource.",
+                    "type": "string"
+                }
+            }
+        },
         "config.Permissions": {
             "type": "object",
             "properties": {
+                "allow_commands": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "allowed_tools": {
                     "type": "array",
                     "items": {
@@ -2836,26 +3695,102 @@ const docTemplate = `{
                 }
             }
         },
-        "config.Scope": {
-            "type": "integer",
-            "enum": [
-                0,
-                1
-            ],
-            "x-enum-varnames": [
-                "ScopeGlobal",
-                "ScopeWorkspace"
-            ]
+        "config.SecurityConfig": {
+            "type": "object",
+            "properties": {
+                "allowed_egress": {
+                    "$ref": "#/definitions/config.AllowedEgressConfig"
+                },
+                "code_file_false_positive_mode": {
+                    "description": "CodeFileFalsePositiveMode suppresses the low-precision generic KEY=value /\n\"apiKey\":\"value\" detector family when a scan is known to be reading source\ncode, keeping the high-precision vendor-prefix, PEM, JWT and connection-\nstring checks. Tri-state: nil means enabled (the secure, low-noise default).",
+                    "type": "boolean"
+                },
+                "disable_yolo": {
+                    "description": "DisableYolo pins YOLO mode off for every workspace: the --yolo flag,\nthe ctrl+y toggle, and headless/backend requests cannot enable\npermission-request skipping while it is pinned. It is operator-only —\nbuilt from the trusted (global) config floor, and a workspace file can\nnever unset it. Unattended cron jobs refuse to run while it is pinned,\nsince a job that cannot skip prompts would park on one nobody answers.\nTri-state: nil means yolo is allowed (the default).",
+                    "type": "boolean"
+                },
+                "egress_isolation": {
+                    "description": "EgressIsolation is the opt-in architectural credential-isolation tier (Phase 11).\nWhen enabled, detected credentials are sealed into encrypted sentinels in the\nagent's context and resolved only by a loopback egress broker at an\nallowlisted HTTPS hop, so a prompt-injected agent cannot move a real secret even\nif it tried to. It is off by default; the detection/redaction tiers stay on.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/config.EgressIsolationConfig"
+                        }
+                    ]
+                },
+                "json_secret_keys": {
+                    "description": "JSONSecretKeys extends the built-in set of JSON object keys whose value is\ndropped by the key-drop layer. Entries are matched case-insensitively against\nthe object key. It may only add to the built-in set, never remove from it.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "learned_secret_memory": {
+                    "description": "LearnedSecretMemory enables the hashed learned-secret memory: when the\ndetector flags a value as a genuine secret, its keyed hash (HMAC, never the\nplaintext) is remembered for the session so the same value is recognised and\nscrubbed on every later appearance, including where a per-context\nfalse-positive rule would otherwise spare it (e.g. a generic KEY=value hit on\na source file). Tri-state: nil means enabled (the secure, low-noise default).",
+                    "type": "boolean"
+                },
+                "read_only": {
+                    "type": "boolean"
+                },
+                "redact_json_keys": {
+                    "description": "RedactJSONKeys enables the structured-JSON key-drop layer for JSON-producing\ntool results (MCP servers and JSON-emitting CLIs). When a tool result is a\nwhole JSON document, any field whose key is itself secret-shaped\n(SecretString, SessionToken, *_api_key, *_secret, ...) has its value dropped\nby key name, which is cheaper and lower on false positives than value\nscanning. It is a complement to the value scanner, which still runs.\nTri-state: nil means enabled (the secure, low-noise default).",
+                    "type": "boolean"
+                },
+                "redact_outgoing_pii": {
+                    "description": "RedactOutgoingPII masks PII (email/ssn/phone/ip/credit-card) on the\nprovider request body. Tri-state: nil means disabled because the heuristics\nfalse-positive on ordinary code; set it to true to opt in.",
+                    "type": "boolean"
+                },
+                "redact_outgoing_secrets": {
+                    "description": "RedactOutgoingSecrets is the last-resort secret mask applied to the exact\nmessage payload sent to the provider. Tri-state: nil means enabled (the\nsecure default); set it to false only to opt out.",
+                    "type": "boolean"
+                },
+                "redact_sensitive_files": {
+                    "description": "RedactSensitiveFiles is the path-based whole-value redaction applied when the\nagent reads a sensitive file (.env and friends, credentials/keys): the\nassignment keys are kept but the values become a non-reusable sentinel.\nTri-state: nil means enabled (the secure default); set it to false only to\nopt out. The core .env family is always sensitive; SensitiveFilePatterns can\nonly extend the set, never remove it.",
+                    "type": "boolean"
+                },
+                "sensitive_file_patterns": {
+                    "description": "SensitiveFilePatterns extends the default sensitive-file glob set for the\nread-path whole-value redaction. Entries are matched case-insensitively,\neither against the file base name (no slash) or the whole slash path.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "tokenize_secrets": {
+                    "description": "TokenizeSecrets turns reversible-by-id tokenization on. When on, the read\npath emits \u003csecret:kind:id\u003e tokens instead of static sentinels and the\noriginal value is restored only when the agent writes to a trusted\nsensitive file (an .env round-trip). Tri-state: nil means disabled (the\ndefault keeps the shipped non-reusable sentinels, which are already safe).",
+                    "type": "boolean"
+                },
+                "tool_blacklist": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "wire_secret_redaction_force": {
+                    "description": "WireSecretRedactionForce keeps the last-resort secret mask on the provider\nrequest body even if redact_outgoing_secrets is turned off: the provider\nwire is a hard boundary. Tri-state: nil means enabled; set it to false only\nto allow fully disabling wire secret masking (in which case\nredact_outgoing_secrets alone governs it).",
+                    "type": "boolean"
+                }
+            }
         },
         "config.SelectedModel": {
             "type": "object",
             "properties": {
+                "enable_thinking": {
+                    "description": "EnableThinking overrides the enable_thinking chat template kwarg\nfor openai-compatible providers (llama.cpp, vLLM, SGLang, ...).\n\"on\" or \"off\"; empty leaves the provider policy default in place.",
+                    "type": "string"
+                },
                 "frequency_penalty": {
                     "type": "number"
+                },
+                "max_thinking_tokens": {
+                    "description": "MaxThinkingTokens sets the maximum number of tokens allocated to\nthinking/reasoning. Maps to Anthropic's thinking.budget_tokens,\nGoogle's thinking_config.thinking_budget, and vLLM's max_tokens for\nthinking.",
+                    "type": "integer"
                 },
                 "max_tokens": {
                     "description": "Overrides the default model configuration.",
                     "type": "integer"
+                },
+                "min_p": {
+                    "description": "MinP filters tokens whose probability is below min_p relative to\nthe most likely token. Supported by vLLM and some openai-compatible\nproviders.",
+                    "type": "number"
                 },
                 "model": {
                     "description": "The model id as used by the provider API.\nRequired.",
@@ -2877,6 +3812,21 @@ const docTemplate = `{
                     "description": "Only used by models that use the openai provider and need this set.",
                     "type": "string"
                 },
+                "repetition_penalty": {
+                    "description": "RepetitionPenalty penalizes tokens based on whether they appear in\nthe prompt and generated text so far (values \u003e 1 encourage new\ntokens). Supported by vLLM and some openai-compatible providers.",
+                    "type": "number"
+                },
+                "seed": {
+                    "description": "Seed is the random seed for deterministic sampling. Supported by\nOpenAI and some openai-compatible providers (e.g. vLLM).",
+                    "type": "integer"
+                },
+                "stop": {
+                    "description": "Stop is a list of sequences that stop generation when produced.\nSupported by OpenAI and some openai-compatible providers.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "temperature": {
                     "type": "number"
                 },
@@ -2885,6 +3835,10 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "top_k": {
+                    "type": "integer"
+                },
+                "top_logprobs": {
+                    "description": "TopLogProbs returns the log probabilities of the top N most likely\ntokens at each position. Requires logprobs:true on OpenAI.",
                     "type": "integer"
                 },
                 "top_p": {
@@ -2903,6 +3857,65 @@ const docTemplate = `{
                 "SelectedModelTypeSmall"
             ]
         },
+        "config.ServiceEntry": {
+            "type": "object",
+            "properties": {
+                "accept_system_prompt": {
+                    "type": "boolean"
+                },
+                "auth": {
+                    "$ref": "#/definitions/config.AuthConfig"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "host": {
+                    "type": "string"
+                },
+                "jobs_directory": {
+                    "type": "string"
+                },
+                "log_request_body": {
+                    "type": "boolean"
+                },
+                "port": {
+                    "type": "integer"
+                }
+            }
+        },
+        "config.SidebarComponentConfig": {
+            "type": "object",
+            "properties": {
+                "hidden": {
+                    "description": "Hidden controls whether the component is hidden in the sidebar.\nDefaults to false (visible).",
+                    "type": "boolean"
+                },
+                "id": {
+                    "description": "ID is the unique identifier for the sidebar component.",
+                    "type": "string"
+                },
+                "max_items": {
+                    "description": "MaxItems limits the number of items shown for list-type components (files, lsps, mcps, skills).",
+                    "type": "integer"
+                }
+            }
+        },
+        "config.SidebarLayoutConfig": {
+            "type": "object",
+            "properties": {
+                "components": {
+                    "description": "Components defines the sidebar components.\nComponents are visible by default; use ` + "`" + `hidden` + "`" + ` to opt out.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/config.SidebarComponentConfig"
+                    }
+                },
+                "vertical_gap": {
+                    "description": "VerticalGap is the number of blank lines between components.",
+                    "type": "integer"
+                }
+            }
+        },
         "config.TUIOptions": {
             "type": "object",
             "properties": {
@@ -2915,8 +3928,162 @@ const docTemplate = `{
                 "diff_mode": {
                     "type": "string"
                 },
+                "history_batch_size": {
+                    "type": "integer"
+                },
+                "history_limit": {
+                    "type": "integer"
+                },
+                "keybindings": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "landing": {
+                    "description": "Landing configures the startup landing screen layout.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/config.LandingConfig"
+                        }
+                    ]
+                },
+                "show_thinking": {
+                    "description": "ShowThinking controls whether the assistant's reasoning trace is\ndisplayed in the chat. It is display-only: the reasoning stays in the\nstored message and in the model context regardless of this setting.\nA nil value (the key absent from the config) defaults to hidden.",
+                    "type": "boolean"
+                },
+                "sidebar": {
+                    "description": "Sidebar configures the right sidebar layout.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/config.SidebarLayoutConfig"
+                        }
+                    ]
+                },
+                "theme": {
+                    "type": "string"
+                },
+                "tool_output": {
+                    "description": "ToolOutput configures how much of each tool's result is displayed.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/config.ToolOutput"
+                        }
+                    ]
+                },
                 "transparent": {
                     "type": "boolean"
+                }
+            }
+        },
+        "config.ToolBash": {
+            "type": "object",
+            "properties": {
+                "allow_inline_execution": {
+                    "description": "AllowInlineExecution, when true, permits interpreters and shells to\nbe invoked with inline code execution flags (-c, -e, -r). When false\n(the default), commands like ` + "`" + `python -c` + "`" + `, ` + "`" + `node -e` + "`" + `, ` + "`" + `perl -e` + "`" + `,\n` + "`" + `bash -c` + "`" + `, etc. are blocked because they bypass shell-level security\ncontrols by executing arbitrary code in another runtime. Normal script\ninvocation (python script.py, node build.js) is unaffected.",
+                    "type": "boolean"
+                },
+                "allowed_env": {
+                    "description": "AllowedEnv is an allowlist of environment variable names the agent's\nshell may see. When nil or empty, a safe default is used (PATH, HOME,\nTERM, etc.) that covers typical development needs while excluding\nsecrets and sensitive host state. Matching is case-insensitive on\nWindows where the environment is case-insensitive.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "auto_escalate_commands": {
+                    "description": "AutoEscalateCommands is an argv-verified allowlist of commands whose\nsandbox-escalation requests are granted without prompting. It lets\ntrusted toolchains (git, gh, go, ...) keep working outside the\nsandbox after a legitimate denial, while every other command still\ngets the explicit per-escalation prompt. Entries follow the\npermissions.allow_commands syntax (\"git\", \"go build\"); compound\ncommands match only when every program is covered. The list is\noperator-only: a workspace may narrow it but never widen it.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "banned_commands": {
+                    "description": "BannedCommands is a list of additional command names to block beyond\nthe built-in defaults. Entries are matched against argv[0] (the\ncommand name). Supports cross-platform entries such as \"set\" for\nWindows or \"launchctl\" for macOS.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "network": {
+                    "$ref": "#/definitions/config.ToolBashNetwork"
+                },
+                "sandbox_limits": {
+                    "description": "SandboxLimits carries optional kernel resource caps applied to\nsandboxed bash children. Zero values mean \"no limit\"; limits are\nopt-in so an unset config can never break legitimate toolchains.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/config.ToolBashLimits"
+                        }
+                    ]
+                },
+                "sandbox_mode": {
+                    "description": "SandboxMode selects kernel-enforced sandboxing of bash child\nprocesses. \"workspace\" (default) confines the filesystem kernel-side\nand degrades to in-process guards with a visible warning when the\nprimitives are unavailable; \"strict\" refuses to exec when\nenforcement cannot attach; \"off\" uses in-process guards only.",
+                    "type": "string"
+                },
+                "trust_toolchain_caches": {
+                    "description": "TrustToolchainCaches, when true, adds the language-runtime cache\nroots (npm, pip, cargo registry/git, maven repository, gradle\ncaches/wrapper) and the active GOMODCACHE to the bash tool's trusted\npath set, for both the kernel sandbox and the in-process pathguard.\nIt defaults to true so everyday builds stay inside the sandbox\ninstead of raising escalation prompts; set it to false to route\ncache access back through per-command escalation. Credential files\nnear the caches (cargo credentials, maven settings.xml,\ngradle.properties) stay outside the trusted set; the standard\nlibrary is resolved through ` + "`" + `go doc` + "`" + ` and its source dirs are never\ntrusted.",
+                    "type": "boolean"
+                },
+                "trusted_extra_roots": {
+                    "description": "TrustedExtraRoots are additional absolute directories that the bash\ntool may access alongside the workspace. The OS temporary directory\nis trusted by default.\n\nGuardrail: an entry may never be a filesystem or drive root, a known\nsensitive directory (system directories, the user home, the OS temp\ndir), an ancestor of the workspace, or overlap the credential\ndeny-list. The rules are enforced at config load (see\nValidateTrustedExtraRoots) so no backend can silently degrade them.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "config.ToolBashLimits": {
+            "type": "object",
+            "properties": {
+                "max_file_mb": {
+                    "description": "MaxFileMB caps the size of files the child may create\n(RLIMIT_FSIZE), in megabytes.",
+                    "type": "integer"
+                },
+                "max_procs": {
+                    "description": "MaxProcs caps the per-user process/thread count while the sandboxed\nchild runs (RLIMIT_NPROC is enforced against the real UID's total).",
+                    "type": "integer"
+                }
+            }
+        },
+        "config.ToolBashNetwork": {
+            "type": "object",
+            "properties": {
+                "allowed_commands": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "host_allowlist": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "config.ToolGh": {
+            "type": "object",
+            "properties": {
+                "token_env": {
+                    "description": "TokenEnv names an environment variable holding a repo-scoped\nfine-grained personal access token. The value itself may use the\nsame variable forms as provider api_key values — NAME, $NAME,\n${NAME} — and is resolved at config load; the resolution\nproduces the variable *name*, whose value is then read fresh on\nevery gh invocation. Command substitution $(cmd) is rejected:\nworkspace-supplied config must never execute a shell command\nbefore the workspace is trusted. When set and the variable is\npopulated, its value is injected as GH_TOKEN into the host-side\ngh subprocess and GITHUB_TOKEN is stripped from that subprocess,\nso the override unambiguously selects the credential. The token\nvalue itself lives in the environment, never in the config file,\nand is never logged or returned to the model. When unset, empty,\nor unresolved, gh falls back to host authentication (gh auth\nlogin), so operators should verify the resolved variable name and\nthat its token is nonempty before relying on the restriction.",
+                    "type": "string"
+                }
+            }
+        },
+        "config.ToolGit": {
+            "type": "object",
+            "properties": {
+                "allow_multiple_repos": {
+                    "description": "AllowMultipleRepos, when true (the default), lets the git and gh\ntools target git repositories that live in child directories of\nthe workspace via the optional ` + "`" + `repo` + "`" + ` parameter. When false, the\ntools operate only on the repository at the workspace root. Each\ntargeted repo still requires its own origin approval before any\nremote operation (push/pull/fetch); discovery never grants trust.",
+                    "type": "boolean"
+                },
+                "push_policy": {
+                    "description": "PushPolicy selects how git push is approved. \"prompt\" (default)\nrequires interactive approval for every push and fails closed in\nheadless runs. \"feature_branches\" additionally allows unattended\npushes to non-default branches; default-branch pushes and\nworkflow-touching pushes stay gated. Workspace files may not widen\nthis past the operator's configured value.",
+                    "type": "string"
                 }
             }
         },
@@ -2939,14 +4106,100 @@ const docTemplate = `{
                 }
             }
         },
+        "config.ToolOutput": {
+            "type": "object",
+            "properties": {
+                "default": {
+                    "description": "Default applies to every tool without a per-tool override.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/config.ToolOutputMode"
+                        }
+                    ]
+                },
+                "limit": {
+                    "description": "Limit is the number of result lines shown in short mode. Unset uses\nthe UI default. It does not affect full mode or user-expanded output.",
+                    "type": "integer"
+                },
+                "per_tool": {
+                    "description": "PerTool overrides the default for specific tool names (e.g. \"bash\").\nAn empty override value falls back to Default.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/config.ToolOutputMode"
+                    }
+                }
+            }
+        },
+        "config.ToolOutputMode": {
+            "type": "string",
+            "enum": [
+                "collapsed",
+                "short",
+                "full"
+            ],
+            "x-enum-varnames": [
+                "ToolOutputCollapsed",
+                "ToolOutputShort",
+                "ToolOutputFull"
+            ]
+        },
+        "config.ToolSearchConfig": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "description": "Enabled toggles schema deferral for MCP tools. Default: false.",
+                    "type": "boolean"
+                },
+                "keep_loaded": {
+                    "description": "KeepLoaded lists tool names (mcp_\u003cserver\u003e_\u003ctool\u003e) or MCP server names\nwhose schemas stay advertised directly, bypassing discovery. Mirrors\nthe pinned-tool behavior other harnesses express via\n_meta[\"anthropic/alwaysLoad\"].",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "config.ToolWebFetch": {
+            "type": "object",
+            "properties": {
+                "allow_raw_ips": {
+                    "description": "AllowRawIPs, when true, allows the web_fetch and web_search tools to\nreach raw IP addresses (e.g. 192.168.1.1) without FQDN. When false\n(the default), only FQDN destinations are allowed.",
+                    "type": "boolean"
+                },
+                "ip_allow_list": {
+                    "description": "IPAllowList is a list of IP addresses or CIDR ranges that are allowed\nto be reached by the web_fetch and web_search tools. When set, the\ntools will bypass the IP-block policy for these destinations.\nExample: \"192.168.0.0/24\", \"10.0.0.0/8\", \"127.0.0.1\"",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "config.Tools": {
             "type": "object",
             "properties": {
+                "bash": {
+                    "$ref": "#/definitions/config.ToolBash"
+                },
+                "gh": {
+                    "$ref": "#/definitions/config.ToolGh"
+                },
+                "git": {
+                    "$ref": "#/definitions/config.ToolGit"
+                },
                 "grep": {
                     "$ref": "#/definitions/config.ToolGrep"
                 },
                 "ls": {
                     "$ref": "#/definitions/config.ToolLs"
+                },
+                "web_fetch": {
+                    "description": "WebFetch configures the web_fetch and web_search tools.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/config.ToolWebFetch"
+                        }
+                    ]
                 }
             }
         },
@@ -2963,134 +4216,16 @@ const docTemplate = `{
                 "TrailerStyleAssistedBy"
             ]
         },
+        "config.WorkspaceSearch": {
+            "type": "object",
+            "properties": {
+                "fulltext": {
+                    "$ref": "#/definitions/config.FullTextIndex"
+                }
+            }
+        },
         "csync.Map-string-config_ProviderConfig": {
             "type": "object"
-        },
-        "github_com_hackafterdark_phosphor_internal_config.Config": {
-            "type": "object",
-            "properties": {
-                "$schema": {
-                    "type": "string"
-                },
-                "hooks": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "array",
-                        "items": {
-                            "$ref": "#/definitions/config.HookConfig"
-                        }
-                    }
-                },
-                "lsp": {
-                    "$ref": "#/definitions/config.LSPs"
-                },
-                "mcp": {
-                    "$ref": "#/definitions/config.MCPs"
-                },
-                "models": {
-                    "description": "We currently only support large/small as values here.",
-                    "type": "object",
-                    "additionalProperties": {
-                        "$ref": "#/definitions/config.SelectedModel"
-                    }
-                },
-                "options": {
-                    "$ref": "#/definitions/github_com_hackafterdark_phosphor_internal_config.Options"
-                },
-                "permissions": {
-                    "$ref": "#/definitions/config.Permissions"
-                },
-                "providers": {
-                    "description": "The providers that are configured",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/csync.Map-string-config_ProviderConfig"
-                        }
-                    ]
-                },
-                "recent_models": {
-                    "description": "Recently used models stored in the data directory config.",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "array",
-                        "items": {
-                            "$ref": "#/definitions/config.SelectedModel"
-                        }
-                    }
-                },
-                "tools": {
-                    "$ref": "#/definitions/config.Tools"
-                }
-            }
-        },
-        "github_com_hackafterdark_phosphor_internal_config.Options": {
-            "type": "object",
-            "properties": {
-                "attribution": {
-                    "$ref": "#/definitions/config.Attribution"
-                },
-                "auto_lsp": {
-                    "type": "boolean"
-                },
-                "context_paths": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "data_directory": {
-                    "description": "DataDirectory is where Phosphor keeps per-project state such as\nthe SQLite database and workspace overrides. Relative paths are\nresolved against the working directory; absolute paths are used\nverbatim. After defaulting the stored value is always absolute.",
-                    "type": "string"
-                },
-                "debug": {
-                    "type": "boolean"
-                },
-                "debug_lsp": {
-                    "type": "boolean"
-                },
-                "disable_auto_summarize": {
-                    "type": "boolean"
-                },
-                "disable_default_providers": {
-                    "type": "boolean"
-                },
-                "disable_metrics": {
-                    "type": "boolean"
-                },
-                "disable_notifications": {
-                    "type": "boolean"
-                },
-                "disable_provider_auto_update": {
-                    "type": "boolean"
-                },
-                "disabled_skills": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "disabled_tools": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "initialize_as": {
-                    "type": "string"
-                },
-                "progress": {
-                    "type": "boolean"
-                },
-                "skills_paths": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "tui": {
-                    "$ref": "#/definitions/config.TUIOptions"
-                }
-            }
         },
         "github_com_hackafterdark_phosphor_internal_proto.Message": {
             "type": "object",
@@ -3121,6 +4256,216 @@ const docTemplate = `{
                     "type": "integer"
                 }
             }
+        },
+        "github_com_hackafterdark_phosphor_pkg_config.Config": {
+            "type": "object",
+            "properties": {
+                "$schema": {
+                    "type": "string"
+                },
+                "hooks": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/definitions/config.HookConfig"
+                        }
+                    }
+                },
+                "logging": {
+                    "description": "Logging configures application-wide logging. When nil, logging is\ndisabled by default (safe). Users must explicitly opt-in.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/config.LoggingOptions"
+                        }
+                    ]
+                },
+                "lsp": {
+                    "$ref": "#/definitions/config.LSPs"
+                },
+                "mcp": {
+                    "$ref": "#/definitions/config.MCPs"
+                },
+                "memory": {
+                    "description": "Memory holds settings for the first-party memory vault: the agent-facing\nwriter, the FTS5 recall tool, the always-injected Tier-A window, and the\nwrite-approval gate.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/config.Memory"
+                        }
+                    ]
+                },
+                "models": {
+                    "description": "We currently only support large/small as values here.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/config.SelectedModel"
+                    }
+                },
+                "observability": {
+                    "$ref": "#/definitions/config.Observability"
+                },
+                "options": {
+                    "$ref": "#/definitions/github_com_hackafterdark_phosphor_pkg_config.Options"
+                },
+                "permissions": {
+                    "$ref": "#/definitions/config.Permissions"
+                },
+                "providers": {
+                    "description": "The providers that are configured",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/csync.Map-string-config_ProviderConfig"
+                        }
+                    ]
+                },
+                "recent_models": {
+                    "description": "Recently used models stored in the data directory config.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/definitions/config.SelectedModel"
+                        }
+                    }
+                },
+                "security": {
+                    "$ref": "#/definitions/config.SecurityConfig"
+                },
+                "services": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/config.ServiceEntry"
+                    }
+                },
+                "tools": {
+                    "$ref": "#/definitions/config.Tools"
+                },
+                "workspace_search": {
+                    "description": "WorkspaceSearch holds settings for the unified workspace search system\n(FTS5 full-text).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/config.WorkspaceSearch"
+                        }
+                    ]
+                }
+            }
+        },
+        "github_com_hackafterdark_phosphor_pkg_config.Options": {
+            "type": "object",
+            "properties": {
+                "agent": {
+                    "description": "Agent holds agent-specific runtime configuration such as reflection\nand turn limits. When nil, sensible defaults are applied at use time.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/config.AgentConfig"
+                        }
+                    ]
+                },
+                "attribution": {
+                    "$ref": "#/definitions/config.Attribution"
+                },
+                "auto_continue_after_summary": {
+                    "type": "boolean"
+                },
+                "auto_lsp": {
+                    "type": "boolean"
+                },
+                "context_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "data_directory": {
+                    "description": "DataDirectory is where Phosphor keeps per-project state such as\nthe SQLite database and workspace overrides. Relative paths are\nresolved against the working directory; absolute paths are used\nverbatim. After defaulting the stored value is always absolute.",
+                    "type": "string"
+                },
+                "debug": {
+                    "type": "boolean"
+                },
+                "debug_lsp": {
+                    "type": "boolean"
+                },
+                "disable_auto_summarize": {
+                    "type": "boolean"
+                },
+                "disable_default_providers": {
+                    "type": "boolean"
+                },
+                "disable_notifications": {
+                    "type": "boolean"
+                },
+                "disable_provider_auto_update": {
+                    "type": "boolean"
+                },
+                "disabled_skills": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "disabled_tools": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "global_context_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "initialize_as": {
+                    "type": "string"
+                },
+                "logging": {
+                    "description": "Logging controls application-wide logging behavior. When nil,\nlogging is disabled by default (safe by default). Users must\nexplicitly opt-in to enable logging and configure its behavior.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/config.LoggingOptions"
+                        }
+                    ]
+                },
+                "notification_style": {
+                    "type": "string"
+                },
+                "progress": {
+                    "type": "boolean"
+                },
+                "skills_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "summarize_model": {
+                    "type": "string"
+                },
+                "summarize_threshold": {
+                    "type": "number"
+                },
+                "summarize_tool_output_aggressive_chars": {
+                    "type": "integer"
+                },
+                "summarize_tool_output_chars": {
+                    "type": "integer"
+                },
+                "tui": {
+                    "$ref": "#/definitions/config.TUIOptions"
+                }
+            }
+        },
+        "github_com_hackafterdark_phosphor_pkg_config.Scope": {
+            "type": "integer",
+            "enum": [
+                0,
+                1
+            ],
+            "x-enum-varnames": [
+                "ScopeGlobal",
+                "ScopeWorkspace"
+            ]
         },
         "lsp.ServerState": {
             "type": "integer",
@@ -3178,10 +4523,64 @@ const docTemplate = `{
                         "$ref": "#/definitions/proto.Attachment"
                     }
                 },
+                "frequency_penalty": {
+                    "type": "number"
+                },
+                "is_stateless": {
+                    "type": "boolean"
+                },
+                "max_output_tokens": {
+                    "type": "integer"
+                },
+                "max_thinking_tokens": {
+                    "type": "integer"
+                },
+                "min_p": {
+                    "type": "number"
+                },
+                "presence_penalty": {
+                    "type": "number"
+                },
                 "prompt": {
+                    "description": "full stitched prompt for agent context",
                     "type": "string"
                 },
+                "repetition_penalty": {
+                    "type": "number"
+                },
+                "run_id": {
+                    "type": "string"
+                },
+                "seed": {
+                    "type": "integer"
+                },
                 "session_id": {
+                    "type": "string"
+                },
+                "stop": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "system_prompt": {
+                    "description": "optional override for the agent's system prompt",
+                    "type": "string"
+                },
+                "temperature": {
+                    "type": "number"
+                },
+                "top_k": {
+                    "type": "integer"
+                },
+                "top_log_probs": {
+                    "type": "integer"
+                },
+                "top_p": {
+                    "type": "number"
+                },
+                "user_prompt": {
+                    "description": "original last user message for persistence",
                     "type": "string"
                 }
             }
@@ -3189,6 +4588,9 @@ const docTemplate = `{
         "proto.AgentSession": {
             "type": "object",
             "properties": {
+                "attached_clients": {
+                    "type": "integer"
+                },
                 "completion_tokens": {
                     "type": "integer"
                 },
@@ -3218,6 +4620,12 @@ const docTemplate = `{
                 },
                 "title": {
                     "type": "string"
+                },
+                "todos": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/proto.Todo"
+                    }
                 },
                 "updated_at": {
                     "type": "integer"
@@ -3251,7 +4659,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "scope": {
-                    "$ref": "#/definitions/config.Scope"
+                    "$ref": "#/definitions/github_com_hackafterdark_phosphor_pkg_config.Scope"
                 }
             }
         },
@@ -3265,7 +4673,7 @@ const docTemplate = `{
                     "$ref": "#/definitions/config.SelectedModelType"
                 },
                 "scope": {
-                    "$ref": "#/definitions/config.Scope"
+                    "$ref": "#/definitions/github_com_hackafterdark_phosphor_pkg_config.Scope"
                 }
             }
         },
@@ -3285,7 +4693,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "scope": {
-                    "$ref": "#/definitions/config.Scope"
+                    "$ref": "#/definitions/github_com_hackafterdark_phosphor_pkg_config.Scope"
                 }
             }
         },
@@ -3296,7 +4704,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "scope": {
-                    "$ref": "#/definitions/config.Scope"
+                    "$ref": "#/definitions/github_com_hackafterdark_phosphor_pkg_config.Scope"
                 }
             }
         },
@@ -3307,7 +4715,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "scope": {
-                    "$ref": "#/definitions/config.Scope"
+                    "$ref": "#/definitions/github_com_hackafterdark_phosphor_pkg_config.Scope"
                 }
             }
         },
@@ -3318,9 +4726,17 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "scope": {
-                    "$ref": "#/definitions/config.Scope"
+                    "$ref": "#/definitions/github_com_hackafterdark_phosphor_pkg_config.Scope"
                 },
                 "value": {}
+            }
+        },
+        "proto.CurrentSession": {
+            "type": "object",
+            "properties": {
+                "session_id": {
+                    "type": "string"
+                }
             }
         },
         "proto.Error": {
@@ -3525,6 +4941,25 @@ const docTemplate = `{
                 }
             }
         },
+        "proto.PermissionGrantResponse": {
+            "type": "object",
+            "properties": {
+                "resolved": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "proto.PermissionPendingResponse": {
+            "type": "object",
+            "properties": {
+                "pending": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/proto.PermissionRequest"
+                    }
+                }
+            }
+        },
         "proto.PermissionRequest": {
             "type": "object",
             "properties": {
@@ -3576,6 +5011,34 @@ const docTemplate = `{
                 }
             }
         },
+        "proto.ReadSkillRequest": {
+            "type": "object",
+            "properties": {
+                "skill_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "proto.ReadSkillResponse": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string",
+                    "format": "byte"
+                },
+                "result": {
+                    "$ref": "#/definitions/proto.SkillReadResult"
+                }
+            }
+        },
+        "proto.RenameSessionRequest": {
+            "type": "object",
+            "properties": {
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
         "proto.ServerControl": {
             "type": "object",
             "properties": {
@@ -3587,6 +5050,9 @@ const docTemplate = `{
         "proto.Session": {
             "type": "object",
             "properties": {
+                "attached_clients": {
+                    "type": "integer"
+                },
                 "completion_tokens": {
                     "type": "integer"
                 },
@@ -3598,6 +5064,9 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "string"
+                },
+                "is_busy": {
+                    "type": "boolean"
                 },
                 "message_count": {
                     "type": "integer"
@@ -3614,8 +5083,107 @@ const docTemplate = `{
                 "title": {
                     "type": "string"
                 },
+                "todos": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/proto.Todo"
+                    }
+                },
                 "updated_at": {
                     "type": "integer"
+                }
+            }
+        },
+        "proto.SkillDiscoveryState": {
+            "type": "integer",
+            "enum": [
+                0,
+                1
+            ],
+            "x-enum-varnames": [
+                "SkillStateNormal",
+                "SkillStateError"
+            ]
+        },
+        "proto.SkillInfo": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "user_invocable": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "proto.SkillReadResult": {
+            "type": "object",
+            "properties": {
+                "builtin": {
+                    "type": "boolean"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                }
+            }
+        },
+        "proto.SkillState": {
+            "type": "object",
+            "properties": {
+                "error": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "path": {
+                    "type": "string"
+                },
+                "state": {
+                    "$ref": "#/definitions/proto.SkillDiscoveryState"
+                }
+            }
+        },
+        "proto.Todo": {
+            "type": "object",
+            "properties": {
+                "active_form": {
+                    "type": "string"
+                },
+                "content": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "proto.UpdateStatelessRequest": {
+            "type": "object",
+            "properties": {
+                "service": {
+                    "type": "string"
+                },
+                "stateless": {
+                    "type": "boolean"
                 }
             }
         },
@@ -3642,8 +5210,11 @@ const docTemplate = `{
         "proto.Workspace": {
             "type": "object",
             "properties": {
+                "client_id": {
+                    "type": "string"
+                },
                 "config": {
-                    "$ref": "#/definitions/github_com_hackafterdark_phosphor_internal_config.Config"
+                    "$ref": "#/definitions/github_com_hackafterdark_phosphor_pkg_config.Config"
                 },
                 "data_dir": {
                     "type": "string"
@@ -3662,6 +5233,16 @@ const docTemplate = `{
                 },
                 "path": {
                     "type": "string"
+                },
+                "profile": {
+                    "type": "string"
+                },
+                "skills": {
+                    "description": "Skills carries the snapshot of skill discovery state at workspace\ncreation time. Subsequent updates flow through the SSE event\nstream.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/proto.SkillState"
+                    }
                 },
                 "version": {
                     "type": "string"

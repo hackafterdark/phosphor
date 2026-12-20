@@ -116,6 +116,16 @@ type Service interface {
 	SubscribeNotifications(ctx context.Context) <-chan pubsub.Event[PermissionNotification]
 }
 
+// PendingQuerier is an optional interface for permission services that can
+// report the request(s) currently awaiting a user decision. Implemented by
+// permissionService; callers type-assert to it. Keeping it separate from
+// Service avoids forcing every mock/tool to implement it.
+type PendingQuerier interface {
+	// ActiveRequest returns a copy of the permission request that is
+	// currently waiting for a decision, or nil if none is pending.
+	ActiveRequest() *PermissionRequest
+}
+
 // PermissionKey is a composite key for session permission lookups.
 type PermissionKey struct {
 	SessionID string
@@ -183,11 +193,7 @@ func (s *permissionService) resolve(permission PermissionRequest, granted, denie
 	// so this send never blocks.
 	respCh <- granted
 
-	s.activeRequestMu.Lock()
-	if s.activeRequest != nil && s.activeRequest.ID == permission.ID {
-		s.activeRequest = nil
-	}
-	s.activeRequestMu.Unlock()
+	s.clearActiveRequest(permission.ID)
 	return true
 }
 
@@ -359,28 +365,48 @@ func (s *permissionService) request(ctx context.Context, opts CreatePermissionRe
 		Params:      opts.Params,
 	}
 
-	s.activeRequestMu.Lock()
-	s.activeRequest = &permission
-	s.activeRequestMu.Unlock()
-
 	respCh := make(chan bool, 1)
 	s.pendingRequests.Set(permission.ID, respCh)
 	defer s.pendingRequests.Del(permission.ID)
+
+	s.activeRequestMu.Lock()
+	s.activeRequest = &permission
+	s.activeRequestMu.Unlock()
 
 	// Publish the request
 	s.Publish(pubsub.CreatedEvent, permission)
 
 	select {
 	case <-ctx.Done():
-		s.activeRequestMu.Lock()
-		if s.activeRequest != nil && s.activeRequest.ID == permission.ID {
-			s.activeRequest = nil
-		}
-		s.activeRequestMu.Unlock()
+		s.clearActiveRequest(permission.ID)
 		return false, ctx.Err()
 	case granted := <-respCh:
+		s.clearActiveRequest(permission.ID)
 		return granted, nil
 	}
+}
+
+// clearActiveRequest removes the active request slot if it still holds the
+// given ID. It is a no-op when the slot is empty or has already been replaced.
+func (s *permissionService) clearActiveRequest(id string) {
+	s.activeRequestMu.Lock()
+	if s.activeRequest != nil && s.activeRequest.ID == id {
+		s.activeRequest = nil
+	}
+	s.activeRequestMu.Unlock()
+}
+
+// ActiveRequest implements PendingQuerier. It returns a shallow copy of the
+// current active request so callers can't observe mid-flight mutation, or
+// nil when nothing is pending.
+func (s *permissionService) ActiveRequest() *PermissionRequest {
+	s.activeRequestMu.Lock()
+	defer s.activeRequestMu.Unlock()
+	if s.activeRequest == nil {
+		return nil
+	}
+	req := *s.activeRequest
+	return &req
 }
 
 func (s *permissionService) AutoApproveSession(sessionID string) {

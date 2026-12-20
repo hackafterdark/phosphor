@@ -696,9 +696,7 @@ func (c *Client) RenameSession(ctx context.Context, id string, sessionID string,
 	rsp, err := c.post(ctx,
 		fmt.Sprintf("/workspaces/%s/sessions/%s/rename", id, sessionID),
 		nil,
-		jsonBody(struct {
-			Title string `json:"title"`
-		}{Title: title}),
+		jsonBody(proto.RenameSessionRequest{Title: title}),
 		http.Header{"Content-Type": []string{"application/json"}},
 	)
 	if err != nil {

@@ -286,6 +286,26 @@ func (h *e2eHarness) grantPermission(t *testing.T, ctx context.Context, workspac
 	return out.Resolved
 }
 
+// getPendingPermissions fetches the current pending permission requests via
+// the HTTP surface. Mirrors grantPermission but uses GET and decodes into
+// proto.PermissionPendingResponse.
+func (h *e2eHarness) getPendingPermissions(t *testing.T, ctx context.Context, workspaceID string) proto.PermissionPendingResponse {
+	t.Helper()
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		h.httpSrv.URL+"/v1/workspaces/"+workspaceID+"/permissions/pending",
+		nil)
+	require.NoError(t, err)
+	resp, err := h.httpSrv.Client().Do(httpReq)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, "no-store", resp.Header.Get("Cache-Control"),
+		"pending permissions must not be cached")
+	var out proto.PermissionPendingResponse
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
+	return out
+}
+
 // waitForAttached spins until the workspace's clients map reports at
 // least n entries with streams > 0. Catches the race where a test
 // publishes events before the server-side AttachClient has completed.
@@ -635,4 +655,72 @@ func TestE2E_ShutdownCallbackFiresWhenLastClientLeaves(t *testing.T) {
 	_, _ = io.Copy(io.Discard, r.Body)
 	r.Body.Close()
 	require.Equal(t, http.StatusNotFound, r.StatusCode)
+}
+
+// TestE2E_PermissionPendingEndpoint verifies the
+// GET /v1/workspaces/{id}/permissions/pending endpoint reports the
+// permission request(s) currently waiting for a decision. It returns an
+// empty list when nothing is pending, reflects an active request, and
+// clears again once the request is resolved.
+func TestE2E_PermissionPendingEndpoint(t *testing.T) {
+	t.Parallel()
+	h := newE2EHarness(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+
+	// 1. Nothing is pending initially.
+	initial := h.getPendingPermissions(t, ctx, h.workspace.ID)
+	require.NotNil(t, initial.Pending, "pending must be a non-nil slice")
+	require.Empty(t, initial.Pending, "no request should be pending initially")
+
+	// 2. Kick off a blocking permission request in a goroutine
+	// simulating the tool path. Request blocks until resolved.
+	const sessionID = "s-pending"
+	const toolCallID = "tc-pending"
+	done := make(chan bool, 1)
+	go func() {
+		granted, _ := h.app.Permissions.Request(ctx, permission.CreatePermissionRequest{
+			SessionID:   sessionID,
+			ToolCallID:  toolCallID,
+			ToolName:    "view",
+			Description: "read a file",
+			Action:      "read",
+			Path:        h.workspace.Path,
+		})
+		done <- granted
+	}()
+
+	// 3. Poll the pending endpoint until it returns the request.
+	var pendingReq proto.PermissionRequest
+	require.Eventually(t, func() bool {
+		resp := h.getPendingPermissions(t, ctx, h.workspace.ID)
+		if len(resp.Pending) != 1 {
+			return false
+		}
+		pendingReq = resp.Pending[0]
+		return pendingReq.ToolCallID == toolCallID
+	}, 3*time.Second, 50*time.Millisecond, "pending endpoint should report the active request")
+
+	require.Equal(t, toolCallID, pendingReq.ToolCallID)
+	require.NotEmpty(t, pendingReq.ID, "pending request must carry an id")
+
+	// 4. Grant it via the existing helper.
+	resolved := h.grantPermission(t, ctx, h.workspace.ID, proto.PermissionGrant{
+		Permission: pendingReq,
+		Action:     proto.PermissionAllow,
+	})
+	require.True(t, resolved, "grant must resolve the pending request")
+
+	// The blocked Request call must now return granted=true.
+	select {
+	case granted := <-done:
+		require.True(t, granted)
+	case <-time.After(2 * time.Second):
+		t.Fatal("permission Request did not return after grant")
+	}
+
+	// 5. Pending is empty again.
+	require.Eventually(t, func() bool {
+		return len(h.getPendingPermissions(t, ctx, h.workspace.ID).Pending) == 0
+	}, 2*time.Second, 50*time.Millisecond, "pending should clear after grant")
 }

@@ -558,9 +558,9 @@ func (c *controllerV1) handleDeleteWorkspaceSession(w http.ResponseWriter, r *ht
 //	@Tags			sessions
 //	@Accept			json
 //	@Produce		json
-//	@Param			id		path		string			true	"Workspace ID"
-//	@Param			sid		path		string			true	"Session ID"
-//	@Param			request	body		proto.RenameSession	true	"Rename request"
+//	@Param			id		path		string							true	"Workspace ID"
+//	@Param			sid		path		string							true	"Session ID"
+//	@Param			request	body		proto.RenameSessionRequest	true	"Rename request"
 //	@Success		200
 //	@Failure		400	{object}	proto.Error
 //	@Failure		404	{object}	proto.Error
@@ -570,9 +570,7 @@ func (c *controllerV1) handlePostWorkspaceSessionRename(w http.ResponseWriter, r
 	id := r.PathValue("id")
 	sid := r.PathValue("sid")
 
-	var req struct {
-		Title string `json:"title"`
-	}
+	var req proto.RenameSessionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		c.server.logError(r, "Failed to decode rename request", "error", err)
 		jsonError(w, http.StatusBadRequest, "failed to decode request")
@@ -1120,6 +1118,28 @@ func (c *controllerV1) handleGetWorkspacePermissionsSkip(w http.ResponseWriter, 
 		return
 	}
 	jsonEncode(w, proto.PermissionSkipRequest{Skip: skip})
+}
+
+// handleGetWorkspacePermissionsPending returns the permission request(s)
+// currently waiting for a decision in the workspace.
+//
+//	@Summary		Get pending permissions
+//	@Tags			permissions
+//	@Produce		json
+//	@Param			id	path	string	true	"Workspace ID"
+//	@Success		200	{object}	proto.PermissionPendingResponse
+//	@Failure		404	{object}	proto.Error
+//	@Failure		500	{object}	proto.Error
+//	@Router			/workspaces/{id}/permissions/pending [get]
+func (c *controllerV1) handleGetWorkspacePermissionsPending(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	pending, err := c.backend.GetPendingPermissions(id)
+	if err != nil {
+		c.handleError(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	jsonEncode(w, proto.PermissionPendingResponse{Pending: pending})
 }
 
 // handleError maps backend errors to HTTP status codes and writes the
