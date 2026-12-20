@@ -1,6 +1,7 @@
 package permission
 
 import (
+	"context"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -785,4 +786,46 @@ func TestPermissionService_ResolveIdempotency(t *testing.T) {
 			// good: no notification.
 		}
 	})
+}
+func TestPermissionService_ActiveRequest(t *testing.T) {
+	svc := NewPermissionService(t.TempDir(), false, nil, nil)
+
+	q, ok := svc.(PendingQuerier)
+	require.True(t, ok, "permissionService must implement PendingQuerier")
+	require.Nil(t, q.ActiveRequest(), "no request pending initially")
+
+	ctx := context.Background()
+	done := make(chan bool, 1)
+	go func() {
+		granted, _ := svc.Request(ctx, CreatePermissionRequest{
+			SessionID:   "s1",
+			ToolCallID:  "tc1",
+			ToolName:    "view",
+			Description: "read a file",
+			Action:      "read",
+			Path:        t.TempDir(),
+		})
+		done <- granted
+	}()
+
+	// The request should become visible once it reaches the prompt stage.
+	require.Eventually(t, func() bool {
+		return q.ActiveRequest() != nil
+	}, time.Second, 10*time.Millisecond, "request should become active")
+
+	active := q.ActiveRequest()
+	require.NotNil(t, active)
+	assert.Equal(t, "tc1", active.ToolCallID)
+
+	// Granting should unblock Request() and clear the active slot.
+	require.True(t, svc.Grant(*active))
+	select {
+	case granted := <-done:
+		assert.True(t, granted)
+	case <-time.After(time.Second):
+		t.Fatal("Request did not return after Grant")
+	}
+	require.Eventually(t, func() bool {
+		return q.ActiveRequest() == nil
+	}, time.Second, 10*time.Millisecond, "active should clear after grant")
 }

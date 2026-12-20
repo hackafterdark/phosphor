@@ -116,6 +116,16 @@ type Service interface {
 	SubscribeNotifications(ctx context.Context) <-chan pubsub.Event[PermissionNotification]
 }
 
+// PendingQuerier is an optional interface for permission services that can
+// report the request(s) currently awaiting a user decision. Implemented by
+// permissionService; callers type-assert to it. Keeping it separate from
+// Service avoids forcing every mock/tool to implement it.
+type PendingQuerier interface {
+	// ActiveRequest returns a copy of the permission request that is
+	// currently waiting for a decision, or nil if none is pending.
+	ActiveRequest() *PermissionRequest
+}
+
 // PermissionKey is a composite key for session permission lookups.
 type PermissionKey struct {
 	SessionID string
@@ -381,6 +391,19 @@ func (s *permissionService) request(ctx context.Context, opts CreatePermissionRe
 	case granted := <-respCh:
 		return granted, nil
 	}
+}
+
+// ActiveRequest implements PendingQuerier. It returns a shallow copy of the
+// current active request so callers can't observe mid-flight mutation, or
+// nil when nothing is pending.
+func (s *permissionService) ActiveRequest() *PermissionRequest {
+	s.activeRequestMu.Lock()
+	defer s.activeRequestMu.Unlock()
+	if s.activeRequest == nil {
+		return nil
+	}
+	req := *s.activeRequest
+	return &req
 }
 
 func (s *permissionService) AutoApproveSession(sessionID string) {

@@ -202,6 +202,13 @@ type PermissionSkipRequest struct {
 	Skip bool `json:"skip"`
 }
 
+// PermissionPendingResponse is the response to a pending-permissions query.
+// Pending holds the request(s) currently awaiting a decision; it is an empty
+// slice (never null) when nothing is pending.
+type PermissionPendingResponse struct {
+	Pending []PermissionRequest `json:"pending"`
+}
+
 // LSPEventType represents the type of LSP event.
 type LSPEventType string
 
