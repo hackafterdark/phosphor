@@ -8,6 +8,7 @@ import (
 	"github.com/hackafterdark/phosphor/pkg/agent"
 	"github.com/hackafterdark/phosphor/pkg/agent/notify"
 	"github.com/hackafterdark/phosphor/pkg/config"
+	"github.com/hackafterdark/phosphor/pkg/message"
 	"github.com/hackafterdark/phosphor/pkg/pubsub"
 )
 
@@ -35,12 +36,24 @@ func (b *Backend) SendMessage(workspaceID string, msg proto.AgentMessage) error 
 		return ErrAgentNotInitialized
 	}
 
+	// Convert attachments exactly once, before validation, so the validation
+	// path and the execution path observe the same bytes. Converting twice
+	// (once here, once in runAgent) opened a TOCTOU window: a FilePath-based
+	// attachment is read from disk on every conversion, so a file changing
+	// between the two calls would make validation and execution disagree.
+	// It also surfaced file-read errors instead of silently proceeding with
+	// empty content.
+	attachments, err := proto.AttachmentsToMessage(msg.Attachments)
+	if err != nil {
+		return err
+	}
+
 	if err := agent.ValidateCall(agent.SessionAgentCall{
 		SessionID:            msg.SessionID,
 		Prompt:               msg.Prompt,
 		IsStateless:          msg.IsStateless,
 		SystemPromptOverride: msg.SystemPrompt,
-		Attachments:          proto.AttachmentsToMessage(msg.Attachments),
+		Attachments:          attachments,
 	}); err != nil {
 		return err
 	}
@@ -56,7 +69,7 @@ func (b *Backend) SendMessage(workspaceID string, msg proto.AgentMessage) error 
 	ws.runWG.Add(1)
 	ws.runMu.Unlock()
 
-	go b.runAgent(ws, msg, accept)
+	go b.runAgent(ws, msg, accept, attachments)
 	return nil
 }
 
@@ -84,7 +97,7 @@ func (b *Backend) SendMessage(workspaceID string, msg proto.AgentMessage) error 
 // notify.RunComplete event with that correlator. A run-complete marker
 // is also attached so the coordinator can report whether it published
 // the terminal event, letting runAgent avoid a duplicate fallback.
-func (b *Backend) runAgent(ws *Workspace, msg proto.AgentMessage, accept *agent.AcceptedRun) {
+func (b *Backend) runAgent(ws *Workspace, msg proto.AgentMessage, accept *agent.AcceptedRun, attachments []message.Attachment) {
 	defer ws.runWG.Done()
 	defer accept.Close()
 
@@ -94,7 +107,7 @@ func (b *Backend) runAgent(ws *Workspace, msg proto.AgentMessage, accept *agent.
 	}
 	ctx = agent.WithRunCompleteMarker(ctx)
 
-	_, err := ws.AgentCoordinator.RunAccepted(ctx, accept, msg.SessionID, msg.Prompt, &msg, proto.AttachmentsToMessage(msg.Attachments)...)
+	_, err := ws.AgentCoordinator.RunAccepted(ctx, accept, msg.SessionID, msg.Prompt, &msg, attachments...)
 	if err == nil || errors.Is(err, context.Canceled) {
 		return
 	}

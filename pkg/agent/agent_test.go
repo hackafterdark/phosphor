@@ -712,6 +712,53 @@ func TestPreparePrompt_FiltersImageAttachments(t *testing.T) {
 	require.Equal(t, "image.png", file.Filename)
 }
 
+// TestPreparePrompt_AttachmentMediaValidation verifies that the current-turn
+// attachments are classified correctly: supported image/pdf files become
+// FileParts, while text-like, empty, and unsupported types are skipped (they
+// are either inlined into the prompt by Run or dropped with a warning).
+func TestPreparePrompt_AttachmentMediaValidation(t *testing.T) {
+	env := testEnv(t)
+	sa := testSessionAgent(t, env, nil, nil, "test prompt")
+	agent := sa.(*sessionAgent)
+
+	ctx := t.Context()
+	sess, err := env.sessions.Create(ctx, "attachments-test")
+	require.NoError(t, err)
+
+	// A minimal user message so history is non-empty.
+	_, err = env.messages.Create(ctx, sess.ID, message.CreateMessageParams{
+		Role:  message.User,
+		Parts: []message.ContentPart{message.TextContent{Text: "look at these"}},
+	})
+	require.NoError(t, err)
+
+	msgs, err := env.messages.List(ctx, sess.ID)
+	require.NoError(t, err)
+
+	attachments := []message.Attachment{
+		// Supported: becomes a FilePart.
+		{FileName: "photo.png", MimeType: "image/png", Content: []byte("png-bytes")},
+		{FileName: "doc.pdf", MimeType: "application/pdf", Content: []byte("pdf-bytes")},
+		// Text-like: skipped here (inlined into prompt by Run).
+		{FileName: "data.json", MimeType: "application/json", Content: []byte(`{"k":1}`)},
+		{FileName: "notes.txt", MimeType: "text/plain", Content: []byte("hello")},
+		// Empty content: skipped.
+		{FileName: "empty.png", MimeType: "image/png", Content: nil},
+		// Unsupported binary type: skipped.
+		{FileName: "archive.zip", MimeType: "application/zip", Content: []byte("zip-bytes")},
+	}
+
+	_, files := agent.preparePrompt(ctx, msgs, true, 0, 0, true, attachments...)
+
+	// Only the two supported files should produce FileParts.
+	require.Len(t, files, 2)
+	names := make([]string, len(files))
+	for i, f := range files {
+		names[i] = f.Filename
+	}
+	require.ElementsMatch(t, []string{"photo.png", "doc.pdf"}, names)
+}
+
 func TestPreparePrompt_OrphanedToolUse(t *testing.T) {
 	env := testEnv(t)
 	sa := testSessionAgent(t, env, nil, nil, "test prompt")
@@ -959,4 +1006,64 @@ func TestProviderRetryLogFields(t *testing.T) {
 			"status_code", 503,
 		}, fields)
 	})
+}
+
+// TestAttachmentFingerprint verifies that the fingerprint distinguishes
+// attachments by path, mime, and size, and that identical attachment sets
+// produce identical fingerprints.
+func TestAttachmentFingerprint(t *testing.T) {
+	t.Parallel()
+
+	empty := attachmentFingerprint(nil)
+	require.Equal(t, "", empty)
+
+	a := []message.Attachment{
+		{FilePath: "a.png", MimeType: "image/png", Content: []byte("12345")},
+	}
+	b := []message.Attachment{
+		{FilePath: "a.png", MimeType: "image/png", Content: []byte("12345")},
+	}
+	c := []message.Attachment{
+		{FilePath: "b.png", MimeType: "image/png", Content: []byte("12345")},
+	}
+	d := []message.Attachment{
+		{FilePath: "a.png", MimeType: "image/png", Content: []byte("123456")},
+	}
+
+	require.Equal(t, attachmentFingerprint(a), attachmentFingerprint(b), "identical attachments must match")
+	require.NotEqual(t, attachmentFingerprint(a), attachmentFingerprint(c), "different path must differ")
+	require.NotEqual(t, attachmentFingerprint(a), attachmentFingerprint(d), "different size must differ")
+}
+
+// TestStoredAttachmentFingerprint verifies that a stored message's attachment
+// parts produce the same fingerprint as the equivalent fresh attachments.
+func TestStoredAttachmentFingerprint(t *testing.T) {
+	t.Parallel()
+
+	fresh := []message.Attachment{
+		{FilePath: "img.png", MimeType: "image/png", Content: []byte("data")},
+	}
+
+	stored := message.Message{
+		Role: message.User,
+		Parts: []message.ContentPart{
+			message.TextContent{Text: "hello"},
+			message.BinaryContent{Path: "img.png", MIMEType: "image/png", Data: []byte("data")},
+		},
+	}
+
+	require.Equal(t, attachmentFingerprint(fresh), storedAttachmentFingerprint(stored))
+}
+
+// TestStoredAttachmentFingerprint_NoAttachments verifies that a message with
+// no attachment parts produces the empty fingerprint.
+func TestStoredAttachmentFingerprint_NoAttachments(t *testing.T) {
+	t.Parallel()
+
+	stored := message.Message{
+		Role:  message.User,
+		Parts: []message.ContentPart{message.TextContent{Text: "hello"}},
+	}
+
+	require.Equal(t, "", storedAttachmentFingerprint(stored))
 }

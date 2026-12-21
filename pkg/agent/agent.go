@@ -1343,6 +1343,19 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 		PresencePenalty:  call.PresencePenalty,
 		TopK:             call.TopK,
 		FrequencyPenalty: call.FrequencyPenalty,
+		// Surface provider warnings (unsupported settings, dropped parts,
+		// abnormal finish reasons) instead of letting them pass silently.
+		OnWarnings: func(warnings []fantasy.CallWarning) error {
+			for _, w := range warnings {
+				slog.Warn("Provider warning",
+					"warning", w.Message,
+					"type", string(w.Type),
+					"details", w.Details,
+					"session_id", call.SessionID,
+				)
+			}
+			return nil
+		},
 		PrepareStep: func(callContext context.Context, options fantasy.PrepareStepFunctionOptions) (_ context.Context, prepared fantasy.PrepareStepResult, err error) {
 			// Reset per-step: only the step that actually ends the run (checked
 			// after Stream returns below) should be able to trigger a forced-stop
@@ -2642,24 +2655,32 @@ func (a *sessionAgent) createUserMessage(ctx context.Context, call SessionAgentC
 	}
 	parts = append(parts, attachmentParts...)
 
-	// Idempotency: if a user message with the same text content already
-	// exists in the session, return it instead of creating a duplicate.
-	// This can happen when queued messages are persisted before a recursive
-	// Run() call, and that recursive call also tries to create the message.
-	// The comparison ignores any run-context block on either side: the
-	// stored message may carry its snapshot, and a continuation's outbound
-	// prompt may carry a note block that is never persisted.
+	// Idempotency: if a user message with the same text content and the
+	// same attachments already exists in the session, return it instead of
+	// creating a duplicate. This can happen when queued messages are
+	// persisted before a recursive Run() call, and that recursive call also
+	// tries to create the message. The comparison ignores any run-context
+	// block on either side: the stored message may carry its snapshot, and
+	// a continuation's outbound prompt may carry a note block that is never
+	// persisted. Attachments are part of the identity too, so resending the
+	// same prompt text with different files creates a new message instead
+	// of reusing the stale one.
+	newFp := attachmentFingerprint(call.Attachments)
 	msgs, err := a.messages.List(ctx, call.SessionID)
 	if err == nil {
 		for _, m := range msgs {
-			if m.Role == message.User {
-				for _, p := range m.Parts {
-					if tc, ok := p.(message.TextContent); ok &&
-						(tc.Text == prompt ||
-							stripRunContext(tc.Text) == prompt ||
-							stripRunContext(tc.Text) == stripRunContext(prompt)) {
-						return m, nil
-					}
+			if m.Role != message.User {
+				continue
+			}
+			if storedAttachmentFingerprint(m) != newFp {
+				continue
+			}
+			for _, p := range m.Parts {
+				if tc, ok := p.(message.TextContent); ok &&
+					(tc.Text == prompt ||
+						stripRunContext(tc.Text) == prompt ||
+						stripRunContext(tc.Text) == stripRunContext(prompt)) {
+					return m, nil
 				}
 			}
 		}
@@ -2673,6 +2694,37 @@ func (a *sessionAgent) createUserMessage(ctx context.Context, call SessionAgentC
 		return message.Message{}, fmt.Errorf("failed to create user message: %w", err)
 	}
 	return msg, nil
+}
+
+// attachmentFingerprint builds a comparable fingerprint from a list of
+// attachments so the idempotency check can tell apart two messages that
+// share the same prompt text but carry different files.
+func attachmentFingerprint(atts []message.Attachment) string {
+	if len(atts) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	for _, a := range atts {
+		fmt.Fprintf(&sb, "%s|%s|%d;", a.FilePath, a.MimeType, len(a.Content))
+	}
+	return sb.String()
+}
+
+// storedAttachmentFingerprint builds the same fingerprint from the
+// attachment parts of a stored message so it can be compared against a
+// fresh call's attachments.
+func storedAttachmentFingerprint(m message.Message) string {
+	var fps []message.Attachment
+	for _, p := range m.Parts {
+		if bc, ok := p.(message.BinaryContent); ok {
+			fps = append(fps, message.Attachment{
+				FilePath: bc.Path,
+				MimeType: bc.MIMEType,
+				Content:  bc.Data,
+			})
+		}
+	}
+	return attachmentFingerprint(fps)
 }
 
 func (a *sessionAgent) preparePrompt(ctx context.Context, msgs []message.Message, supportsImages bool, estimatedTokens, contextWindow int64, microcompact bool, attachments ...message.Attachment) ([]fantasy.Message, []fantasy.FilePart) {
@@ -2796,11 +2848,13 @@ func (a *sessionAgent) preparePrompt(ctx context.Context, msgs []message.Message
 		history = stripContinuationChainReasoning(history)
 	}
 
+	// Build FileParts for the attachments that can be represented as binary
+	// files. Text and text-like attachments are NOT handled here: they are
+	// delivered to the model via PromptWithTextAttachments() in Run(), which
+	// appends them to the prompt string. Do not embed them into history —
+	// Run() deletes the last user message right after this returns, so any
+	// text appended here would be thrown away.
 	var files []fantasy.FilePart
-	var textAttachments []string
-	slog.Info("preparePrompt: processing attachments",
-		"attachment_count", len(attachments),
-	)
 	for i, attachment := range attachments {
 		slog.Info("preparePrompt: attachment details",
 			"index", i,
@@ -2810,33 +2864,23 @@ func (a *sessionAgent) preparePrompt(ctx context.Context, msgs []message.Message
 			"is_text", attachment.IsText(),
 			"content_len", len(attachment.Content),
 		)
-		if attachment.IsText() {
-			textAttachments = append(textAttachments, fmt.Sprintf("--- %s ---\n%s", attachment.FileName, string(attachment.Content)))
-		} else {
-			files = append(files, fantasy.FilePart{
-				Filename:  attachment.FileName,
-				Data:      attachment.Content,
-				MediaType: attachment.MimeType,
-			})
+		if attachment.IsTextLike() {
+			// Inlined into the prompt by Run(); skip.
+			continue
 		}
-	}
-
-	// Embed text attachments as text content in the user message.
-	// The fantasy provider only supports image/* and application/pdf as FilePart,
-	// so text must be sent as inline text.
-	if len(textAttachments) > 0 && len(history) > 0 {
-		textBlock := "Attached files:\n" + strings.Join(textAttachments, "\n\n")
-		if history[len(history)-1].Role == fantasy.MessageRoleUser {
-			// Append to the existing user message content.
-			for i, part := range history[len(history)-1].Content {
-				if tp, ok := fantasy.AsMessagePart[fantasy.TextPart](part); ok {
-					history[len(history)-1].Content[i] = fantasy.TextPart{
-						Text: tp.Text + "\n\n" + textBlock,
-					}
-					break
-				}
-			}
+		if len(attachment.Content) == 0 {
+			slog.Warn("Skipping attachment with empty content", "file", attachment.FileName, "mime", attachment.MimeType)
+			continue
 		}
+		if !attachment.IsSupportedFile() {
+			slog.Warn("Unsupported file type for FilePart, skipping", "file", attachment.FileName, "mime", attachment.MimeType)
+			continue
+		}
+		files = append(files, fantasy.FilePart{
+			Filename:  attachment.FileName,
+			Data:      attachment.Content,
+			MediaType: attachment.MimeType,
+		})
 	}
 
 	return history, files

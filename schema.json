@@ -250,6 +250,16 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "DiscoverOverride": {
+      "properties": {
+        "supports_attachments": {
+          "type": "boolean",
+          "description": "Whether this discovered model supports image attachments"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "EgressIsolationConfig": {
       "properties": {
         "enabled": {
@@ -1328,6 +1338,13 @@
           "type": "boolean",
           "description": "Auto-discover models from /v1/models endpoint. When true with existing models they are merged (yours win)",
           "default": true
+        },
+        "discover_overrides": {
+          "additionalProperties": {
+            "$ref": "#/$defs/DiscoverOverride"
+          },
+          "type": "object",
+          "description": "Per-model capability overrides applied to auto-discovered models"
         },
         "models": {
           "items": {

@@ -13,6 +13,7 @@ searchable through the `phosphor_docs` tool or by viewing any
 | [CLI.md](CLI.md) | Global flags, subcommands, and per-command options for the `phosphor` CLI. |
 | [CORE_PHILOSOPHY.md](CORE_PHILOSOPHY.md) | Identity and core pillars of the project. |
 | [KEYBINDINGS.md](KEYBINDINGS.md) | Default TUI key bindings and how to configure custom ones. |
+| [ATTACHMENTS.md](ATTACHMENTS.md) | Attaching files/images to messages: supported types, per-model setup, and API usage. |
 
 ## Configuration
 

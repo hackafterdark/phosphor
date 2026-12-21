@@ -214,6 +214,39 @@ defaults apply.
 
 This applies to both chat completions and responses API endpoints.
 
+### Image Attachments
+
+The chat completions endpoint accepts OpenAI's multimodal content format.
+A `user` message's `content` may be an array of parts, including `text`
+and `image_url` parts:
+
+```json
+{
+  "model": "llava-v1.6",
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {"type": "text", "text": "What is in this image?"},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo..."}}
+      ]
+    }
+  ]
+}
+```
+
+Notes:
+
+- Only **data URLs** (`data:<mime>;base64,<data>`) are supported for
+  `image_url`. Remote `http(s)` image URLs are not downloaded.
+- Images are extracted from the **last** `user` message and forwarded to
+  the model as attachments.
+- The active model must have `supports_attachments: true` in its config
+  (or be enabled via `discover_overrides`, see below). Otherwise the image
+  is dropped and a warning is logged. See
+  [Providers and Models](../configuration/PROVIDERS_AND_MODELS.md).
+- Plain string `content` (text-only messages) continues to work as before.
+
 ### Responses API (`/v1/responses`)
 
 Alternative endpoint accepting OpenAI's Responses format:

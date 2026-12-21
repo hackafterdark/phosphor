@@ -385,6 +385,33 @@ To override discovered models:
 
 Discovered models are merged with your explicit list (your models take precedence).
 
+### Enabling Attachments for Discovered Models
+
+Auto-discovered models have **no attachment support by default** (the
+`/v1/models` endpoint does not report vision capability). If a discovered
+model is actually a vision model (e.g. `llava`), enable its attachments
+with `discover_overrides`, keyed by model ID:
+
+```json
+{
+  "providers": {
+    "my-vllm": {
+      "base_url": "http://localhost:8000/v1",
+      "type": "openai-compat",
+      "discover_models": true,
+      "discover_overrides": {
+        "llava-v1.6": {"supports_attachments": true}
+      }
+    }
+  }
+}
+```
+
+Overrides only apply to newly discovered models. Models you list explicitly
+under `models` keep whatever `supports_attachments` you set there. When a
+model without attachment support receives an image, Phosphor logs a warning
+and (in the TUI) shows a notification instead of dropping it silently.
+
 ---
 
 ## Provider Options Merging

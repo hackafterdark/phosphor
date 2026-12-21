@@ -23,6 +23,11 @@ const (
 	// TypeAgentError indicates the agent's turn terminated with an
 	// error. The error text is carried in Notification.Message.
 	TypeAgentError Type = "error"
+	// TypeAttachmentStripped indicates that one or more attachments
+	// were dropped from the request because the active model does not
+	// support them (e.g. image attachments sent to a text-only model).
+	// The human-readable reason is carried in Notification.Message.
+	TypeAttachmentStripped Type = "attachment_stripped"
 )
 
 // Notification represents a domain event published by the agent.

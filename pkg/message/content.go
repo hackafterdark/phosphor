@@ -466,7 +466,7 @@ func PromptWithTextAttachments(prompt string, attachments []Attachment) string {
 	sb.WriteString(prompt)
 	addedAttachments := false
 	for _, content := range attachments {
-		if !content.IsText() {
+		if !content.IsTextLike() {
 			continue
 		}
 		if !addedAttachments {
