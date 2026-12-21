@@ -36,13 +36,18 @@ happens:
 ## Enabling attachments for a model
 
 Images and PDFs are only sent to models flagged as attachment-capable. Add
-`supports_attachments: true` to the model entry:
+`supports_attachments: true` to the model entry under your provider's
+`models` list:
 
 ```json
 {
-  "models": [
-    { "id": "llava-v1.6", "name": "LLaVA 1.6", "supports_attachments": true }
-  ]
+  "providers": {
+    "my-vllm": {
+      "models": [
+        { "id": "llava-v1.6", "name": "LLaVA 1.6", "supports_attachments": true }
+      ]
+    }
+  }
 }
 ```
 

@@ -106,6 +106,22 @@ func TestDataURLToAttachment(t *testing.T) {
 		_, ok := dataURLToAttachment("data:image/png;base64,!!!invalid!!!")
 		assert.False(t, ok)
 	})
+	t.Run("media type with charset parameter", func(t *testing.T) {
+		// The ;charset parameter must be stripped so the base type matches
+		// the exact comparisons used in attachment classification.
+		svg := base64.StdEncoding.EncodeToString([]byte("<svg>hi</svg>"))
+		att, ok := dataURLToAttachment("data:image/svg+xml;charset=utf-8;base64," + svg)
+		require.True(t, ok)
+		assert.Equal(t, "image/svg+xml", att.MimeType)
+	})
+	t.Run("percent-encoded payload preserves plus", func(t *testing.T) {
+		// Non-base64 data URLs are percent-encoded; a literal "+" must stay
+		// a plus sign, not become a space (QueryUnescape would corrupt it).
+		att, ok := dataURLToAttachment("data:text/plain,%3Csvg%3E1+1%3C/svg%3E")
+		require.True(t, ok)
+		assert.Equal(t, "<svg>1+1</svg>", string(att.Content))
+		assert.Equal(t, "text/plain", att.MimeType)
+	})
 }
 
 func TestDecodeBase64Tolerant(t *testing.T) {

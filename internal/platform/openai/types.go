@@ -187,6 +187,11 @@ func dataURLToAttachment(rawURL string) (proto.Attachment, bool) {
 	mediatype := strings.TrimPrefix(header, "data:")
 	isBase64 := strings.HasSuffix(mediatype, ";base64")
 	mediatype = strings.TrimSuffix(mediatype, ";base64")
+	// Strip any media type parameters (e.g. ;charset=utf-8) so the base type
+	// matches the exact comparisons used in attachment classification.
+	if idx := strings.Index(mediatype, ";"); idx >= 0 {
+		mediatype = mediatype[:idx]
+	}
 	if mediatype == "" {
 		mediatype = "text/plain"
 	}
@@ -196,7 +201,9 @@ func dataURLToAttachment(rawURL string) (proto.Attachment, bool) {
 	if isBase64 {
 		content, err = decodeBase64Tolerant(payload)
 	} else {
-		decoded, uerr := url.QueryUnescape(payload)
+		// Use PathUnescape, not QueryUnescape: data-URL payloads are
+		// percent-encoded, where a literal "+" is a plus sign, not a space.
+		decoded, uerr := url.PathUnescape(payload)
 		if uerr != nil {
 			err = uerr
 		} else {

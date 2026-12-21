@@ -222,13 +222,13 @@ and `image_url` parts:
 
 ```json
 {
-  `model`: `llava-v1.6`,
-  `messages`: [
+  "model": "llava-v1.6",
+  "messages": [
     {
-      `role`: `user`,
-      `content`: [
-        {`type`: `text`, `text`: `What is in this image?`},
-        {`type`: `image_url`, `image_url`: {`url`: `data:image/png;base64,iVBORw0KGgo...`}}
+      "role": "user",
+      "content": [
+        {"type": "text", "text": "What is in this image?"},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo..."}}
       ]
     }
   ]
