@@ -6,6 +6,7 @@ Search it with the `phosphor_docs` tool, or open a file below with the
 
 ## Index
 
+- [Attachments](phosphor://docs/ATTACHMENTS.md)
 - [CLI Reference](phosphor://docs/CLI.md)
 - [Context Window Compaction (Auto-Summarization)](phosphor://docs/COMPACTION.md)
 - [Configuration](phosphor://docs/CONFIGURATION.md)

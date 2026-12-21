@@ -83,6 +83,17 @@ type Config struct {
 	// Existing models from config — IDs present in this list are skipped
 	// during discovery (user-specified models win).
 	ExistingModels []catwalk.Model
+	// Overrides maps a model ID to capability overrides applied to
+	// auto-discovered models. Discovered models have no attachment support
+	// by default; use this to enable it for vision models.
+	Overrides map[string]ModelOverrides
+}
+
+// ModelOverrides holds the capability overrides applied to a discovered model.
+type ModelOverrides struct {
+	// SupportsImages, when true, marks the discovered model as supporting
+	// image/file attachments.
+	SupportsImages bool
 }
 
 // Resolver resolves variable references (e.g. $ENV_VAR) in config values.
@@ -135,10 +146,17 @@ func DiscoverModels(ctx context.Context, cfg Config, resolver Resolver) ([]catwa
 		if _, ok := existing[e.ID]; ok {
 			continue
 		}
-		result = append(result, catwalk.Model{
+		m := catwalk.Model{
 			ID:   e.ID,
 			Name: e.ID,
-		})
+		}
+		// Apply any user-configured capability overrides. Discovered models
+		// default to no attachment support; overrides let users enable it
+		// for vision models (e.g. llava).
+		if ov, ok := cfg.Overrides[e.ID]; ok && ov.SupportsImages {
+			m.SupportsImages = true
+		}
+		result = append(result, m)
 	}
 
 	return result, nil

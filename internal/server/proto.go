@@ -17,6 +17,10 @@ type controllerV1 struct {
 	server  *Server
 }
 
+// maxAgentRequestBodySize caps the POST /workspaces/{id}/agent request body
+// to prevent memory exhaustion from unbounded attachment payloads.
+const maxAgentRequestBodySize = 50 << 20 // 50MB
+
 // handleGetHealth checks server health.
 //
 //	@Summary		Health check
@@ -815,6 +819,11 @@ func (c *controllerV1) handleGetWorkspaceAgent(w http.ResponseWriter, r *http.Re
 //	@Router			/workspaces/{id}/agent [post]
 func (c *controllerV1) handlePostWorkspaceAgent(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+
+	// Cap the request body so a malicious or buggy client cannot exhaust
+	// server memory with an unbounded attachment payload. 50MB is generous
+	// for base64-encoded image/file attachments.
+	r.Body = http.MaxBytesReader(w, r.Body, maxAgentRequestBodySize)
 
 	var msg proto.AgentMessage
 	if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {

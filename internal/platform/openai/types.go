@@ -7,8 +7,13 @@
 package openai
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"net/url"
 	"strings"
+
+	"github.com/hackafterdark/phosphor/internal/proto"
 )
 
 // ----- Request types -----
@@ -111,19 +116,150 @@ type ResponseContent struct {
 
 // ----- Helper functions -----
 
+// contentPart represents a single part of an OpenAI multimodal content
+// array (the "content" field as a list of typed parts rather than a string).
+type contentPart struct {
+	Type     string    `json:"type"`
+	Text     string    `json:"text"`
+	ImageURL *imageURL `json:"image_url"`
+}
+
+// imageURL is the image_url part of an OpenAI content array.
+type imageURL struct {
+	URL    string `json:"url"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// parseContent parses an OpenAI message content field, which may be either
+// a plain string or an array of content parts (text + image_url). It returns
+// the concatenated text and any image attachments decoded from data URLs.
+// Non-data image URLs (e.g. http://) are skipped for now.
+func parseContent(raw json.RawMessage) (text string, attachments []proto.Attachment) {
+	if raw == nil {
+		return "", nil
+	}
+	// Try a plain string first (the common case).
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return s, nil
+	}
+	// Try an array of content parts.
+	var parts []contentPart
+	if err := json.Unmarshal(raw, &parts); err != nil {
+		return "", nil
+	}
+	var sb strings.Builder
+	for _, p := range parts {
+		switch p.Type {
+		case "text":
+			if p.Text == "" {
+				continue
+			}
+			if sb.Len() > 0 {
+				sb.WriteString("\n")
+			}
+			sb.WriteString(p.Text)
+		case "image_url":
+			if p.ImageURL == nil {
+				continue
+			}
+			if att, ok := dataURLToAttachment(p.ImageURL.URL); ok {
+				attachments = append(attachments, att)
+			}
+		}
+	}
+	return sb.String(), attachments
+}
+
+// dataURLToAttachment decodes a data URL (data:<mime>[;base64],<data>) into a
+// proto Attachment. It returns ok=false for anything that is not a data URL
+// (e.g. an http(s) image URL), which callers skip.
+func dataURLToAttachment(rawURL string) (proto.Attachment, bool) {
+	if !strings.HasPrefix(rawURL, "data:") {
+		return proto.Attachment{}, false
+	}
+	seg := strings.SplitN(rawURL, ",", 2)
+	if len(seg) != 2 {
+		return proto.Attachment{}, false
+	}
+	header := seg[0]  // "data:image/png;base64"
+	payload := seg[1] // the encoded bytes
+	mediatype := strings.TrimPrefix(header, "data:")
+	isBase64 := strings.HasSuffix(mediatype, ";base64")
+	mediatype = strings.TrimSuffix(mediatype, ";base64")
+	if mediatype == "" {
+		mediatype = "text/plain"
+	}
+
+	var content []byte
+	var err error
+	if isBase64 {
+		content, err = decodeBase64Tolerant(payload)
+	} else {
+		decoded, uerr := url.QueryUnescape(payload)
+		if uerr != nil {
+			err = uerr
+		} else {
+			content = []byte(decoded)
+		}
+	}
+	if err != nil {
+		return proto.Attachment{}, false
+	}
+	return proto.Attachment{
+		FileName: fileNameFromMime(mediatype),
+		MimeType: mediatype,
+		Content:  content,
+	}, true
+}
+
+// decodeBase64Tolerant decodes base64, tolerating standard, URL-safe, and
+// unpadded variants that third-party clients may emit.
+func decodeBase64Tolerant(s string) ([]byte, error) {
+	if data, err := base64.StdEncoding.DecodeString(s); err == nil {
+		return data, nil
+	}
+	if data, err := base64.URLEncoding.DecodeString(s); err == nil {
+		return data, nil
+	}
+	if data, err := base64.RawStdEncoding.DecodeString(s); err == nil {
+		return data, nil
+	}
+	if data, err := base64.RawURLEncoding.DecodeString(s); err == nil {
+		return data, nil
+	}
+	return nil, fmt.Errorf("invalid base64 content")
+}
+
+// fileNameFromMime derives a reasonable file name from a media type.
+func fileNameFromMime(mime string) string {
+	ext := "bin"
+	switch {
+	case strings.HasPrefix(mime, "image/"):
+		ext = strings.TrimPrefix(mime, "image/")
+	case mime == "application/pdf":
+		ext = "pdf"
+	case strings.HasPrefix(mime, "text/"):
+		ext = strings.TrimPrefix(mime, "text/")
+	}
+	if ext == "" {
+		ext = "bin"
+	}
+	return "attachment." + ext
+}
+
 // extractPrompt stitches all messages from an OpenAI messages array into a
 // single prompt string with role prefixes. This preserves conversation
 // history so the agent sees the full context, not just the last user message.
+// Only the text portions of each message are stitched; images are handled
+// separately via extractLastUserAttachments.
 func extractPrompt(messages []ChatMessage) string {
 	var sb strings.Builder
 	for _, msg := range messages {
 		if msg.Role == "" || msg.Content == nil {
 			continue
 		}
-		var text string
-		if err := json.Unmarshal(msg.Content, &text); err != nil {
-			continue
-		}
+		text, _ := parseContent(msg.Content)
 		if text == "" {
 			continue
 		}
@@ -151,13 +287,24 @@ func extractPrompt(messages []ChatMessage) string {
 func extractLastUserMessage(messages []ChatMessage) string {
 	for i := len(messages) - 1; i >= 0; i-- {
 		if messages[i].Role == "user" {
-			var text string
-			if err := json.Unmarshal(messages[i].Content, &text); err == nil {
-				return text
-			}
+			text, _ := parseContent(messages[i].Content)
+			return text
 		}
 	}
 	return ""
+}
+
+// extractLastUserAttachments returns the image attachments found in the last
+// user message, or nil if there are none. This lets OpenAI-compatible clients
+// send images (as data URLs) and have them reach the model.
+func extractLastUserAttachments(messages []ChatMessage) []proto.Attachment {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == "user" {
+			_, attachments := parseContent(messages[i].Content)
+			return attachments
+		}
+	}
+	return nil
 }
 
 // extractSystemPrompt extracts the system message from an OpenAI messages array,

@@ -330,12 +330,36 @@ func (c *coordinator) run(ctx context.Context, accept *AcceptedRun, sessionID st
 	}
 
 	if !model.CatwalkCfg.SupportsImages && attachments != nil {
-		// filter out image attachments
+		// The active model cannot accept image/file attachments, so keep
+		// only the ones that can be inlined as text (text/* plus
+		// text-like formats such as application/json). Log and notify
+		// whenever something is dropped so the user is not left wondering
+		// why their image vanished.
+		var dropped []string
 		filteredAttachments := make([]message.Attachment, 0, len(attachments))
 		for _, att := range attachments {
-			if att.IsText() {
+			if att.IsTextLike() {
 				filteredAttachments = append(filteredAttachments, att)
+				continue
 			}
+			label := att.FileName
+			if label == "" {
+				label = att.FilePath
+			}
+			if label == "" {
+				label = "attachment"
+			}
+			if att.MimeType != "" {
+				label = label + " (" + att.MimeType + ")"
+			}
+			dropped = append(dropped, label)
+		}
+		if len(dropped) > 0 {
+			slog.Warn("Attachments stripped: model does not support images",
+				"model", model.CatwalkCfg.Name,
+				"dropped", strings.Join(dropped, ", "),
+			)
+			c.publishAttachmentStripped(sessionID, model.CatwalkCfg.Name, dropped)
 		}
 		attachments = filteredAttachments
 	}
@@ -530,6 +554,20 @@ func (c *coordinator) run(ctx context.Context, accept *AcceptedRun, sessionID st
 		MarkRunCompletePublished(ctx)
 	}
 	return result, originalErr
+}
+
+// publishAttachmentStripped emits a notification so TUI and API clients can
+// surface dropped attachments to the user instead of failing silently.
+func (c *coordinator) publishAttachmentStripped(sessionID, modelName string, dropped []string) {
+	if c.notify == nil {
+		return
+	}
+	c.notify.Publish(pubsub.CreatedEvent, notify.Notification{
+		SessionID: sessionID,
+		Type:      notify.TypeAttachmentStripped,
+		Message: fmt.Sprintf("Model %s does not support image attachments. %d file(s) were not sent: %s",
+			modelName, len(dropped), strings.Join(dropped, ", ")),
+	})
 }
 
 func getProviderOptions(model Model, providerCfg config.ProviderConfig) fantasy.ProviderOptions {

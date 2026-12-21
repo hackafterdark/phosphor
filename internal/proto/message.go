@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"os"
 	"slices"
 	"time"
@@ -629,41 +628,24 @@ type Attachment struct {
 }
 
 // ToMessage converts a proto Attachment to a [message.Attachment].
-// If Content is empty but FilePath is set, it reads the content from the file.
-func (a Attachment) ToMessage() message.Attachment {
+// If Content is empty but FilePath is set, it reads the content from the
+// file. Returns an error when the referenced file cannot be read, so callers
+// do not silently proceed with empty content.
+func (a Attachment) ToMessage() (message.Attachment, error) {
 	content := a.Content
-	slog.Info("proto.Attachment.ToMessage",
-		"file_name", a.FileName,
-		"file_path", a.FilePath,
-		"mime_type", a.MimeType,
-		"content_len", len(content),
-	)
 	if len(content) == 0 && a.FilePath != "" {
-		slog.Info("proto.Attachment.ToMessage: reading from file",
-			"file_name", a.FileName,
-			"file_path", a.FilePath,
-		)
-		if data, err := os.ReadFile(a.FilePath); err == nil {
-			slog.Info("proto.Attachment.ToMessage: read from file",
-				"file_name", a.FileName,
-				"file_path", a.FilePath,
-				"read_len", len(data),
-			)
-			content = data
-		} else {
-			slog.Error("proto.Attachment.ToMessage: failed to read from file",
-				"file_name", a.FileName,
-				"file_path", a.FilePath,
-				"error", err,
-			)
+		data, err := os.ReadFile(a.FilePath)
+		if err != nil {
+			return message.Attachment{}, fmt.Errorf("failed to read attachment file %s: %w", a.FilePath, err)
 		}
+		content = data
 	}
 	return message.Attachment{
 		FilePath: a.FilePath,
 		FileName: a.FileName,
 		MimeType: a.MimeType,
 		Content:  content,
-	}
+	}, nil
 }
 
 // AttachmentFromMessage converts a [message.Attachment] to a proto
@@ -678,13 +660,18 @@ func AttachmentFromMessage(a message.Attachment) Attachment {
 }
 
 // AttachmentsToMessage converts a slice of proto Attachments to a slice
-// of [message.Attachment].
-func AttachmentsToMessage(as []Attachment) []message.Attachment {
-	out := make([]message.Attachment, len(as))
+// of [message.Attachment]. Returns an error if any attachment with a
+// FilePath cannot be read from disk.
+func AttachmentsToMessage(as []Attachment) ([]message.Attachment, error) {
+	out := make([]message.Attachment, 0, len(as))
 	for i, a := range as {
-		out[i] = a.ToMessage()
+		att, err := a.ToMessage()
+		if err != nil {
+			return nil, fmt.Errorf("attachment %d: %w", i, err)
+		}
+		out = append(out, att)
 	}
-	return out
+	return out, nil
 }
 
 // AttachmentsFromMessage converts a slice of [message.Attachment] to a
@@ -721,10 +708,34 @@ func (a *Attachment) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
-	content, err := base64.StdEncoding.DecodeString(aux.Content)
+	content, err := decodeBase64Content(aux.Content)
 	if err != nil {
 		return err
 	}
 	a.Content = content
 	return nil
+}
+
+// decodeBase64Content decodes a base64 string, tolerating the variants
+// third-party clients commonly emit: standard padded, URL-safe, and
+// unpadded (raw). It returns a descriptive error only when none of the
+// variants parse.
+func decodeBase64Content(s string) ([]byte, error) {
+	// Try standard first (most common).
+	if data, err := base64.StdEncoding.DecodeString(s); err == nil {
+		return data, nil
+	}
+	// Try URL-safe.
+	if data, err := base64.URLEncoding.DecodeString(s); err == nil {
+		return data, nil
+	}
+	// Try raw (unpadded) standard.
+	if data, err := base64.RawStdEncoding.DecodeString(s); err == nil {
+		return data, nil
+	}
+	// Try raw URL-safe.
+	if data, err := base64.RawURLEncoding.DecodeString(s); err == nil {
+		return data, nil
+	}
+	return nil, fmt.Errorf("invalid base64 content (tried std, url, raw)")
 }

@@ -108,6 +108,16 @@ func (h *Handler) HandleChatCompletions(c *echo.Context) error {
 	// the stitched version which would duplicate conversation history).
 	userPrompt := extractLastUserMessage(req.Messages)
 
+	// Extract any image attachments from the last user message so OpenAI
+	// clients can send images (as data URLs) and have them reach the model.
+	attachments := extractLastUserAttachments(req.Messages)
+	if len(attachments) > 0 && h.logger != nil {
+		h.logger.Info("Extracted image attachments from request",
+			"count", len(attachments),
+			"session_id", sessionID,
+		)
+	}
+
 	// Extract system prompt if accepted
 	var systemPrompt string
 	if h.acceptSystemPrompt {
@@ -133,6 +143,7 @@ func (h *Handler) HandleChatCompletions(c *echo.Context) error {
 		UserPrompt:   userPrompt,
 		RunID:        runID,
 		SystemPrompt: systemPrompt,
+		Attachments:  attachments,
 		Temperature:  req.Temperature,
 		MaxOutputTokens: func() int64 {
 			if req.MaxTokens != nil {

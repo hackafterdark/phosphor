@@ -475,12 +475,23 @@ func (c *Config) configureProviders(ctx context.Context, store *ConfigStore, env
 			continue
 		}
 		providerID := cmp.Or(pc.ID, id)
+		// Translate the user-facing discover_overrides into the flat form
+		// the discover package expects.
+		overrides := make(map[string]discover.ModelOverrides, len(pc.DiscoverOverrides))
+		for modelID, ov := range pc.DiscoverOverrides {
+			caps := discover.ModelOverrides{}
+			if ov.SupportsAttachments != nil {
+				caps.SupportsImages = *ov.SupportsAttachments
+			}
+			overrides[modelID] = caps
+		}
 		cfg := discover.Config{
 			ID:             providerID,
 			BaseURL:        pc.BaseURL,
 			APIKey:         pc.APIKey,
 			ExtraHeaders:   pc.ExtraHeaders,
 			ExistingModels: pc.Models,
+			Overrides:      overrides,
 		}
 		providerType := cmp.Or(pc.Type, catwalk.TypeOpenAICompat)
 		wg.Go(func() {

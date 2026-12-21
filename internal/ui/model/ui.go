@@ -5693,6 +5693,18 @@ func (m *UI) handleAgentNotification(n notify.Notification) tea.Cmd {
 				Message: fmt.Sprintf("Goal paused in \"%s\" — review progress, then open the Commands menu (Ctrl+P) and choose \"Resume Goal\".", n.SessionTitle),
 			}),
 		)
+	case notify.TypeAttachmentStripped:
+		msg := "Some attachments were not sent to the model."
+		if n.Message != "" {
+			msg = n.Message
+		}
+		return tea.Batch(
+			util.ReportWarn(msg),
+			m.sendNotification(notification.Notification{
+				Title:   "Attachments not supported",
+				Message: msg,
+			}),
+		)
 	default:
 		return nil
 	}
@@ -6126,7 +6138,7 @@ func (m *UI) toggleMCPServer(msg dialog.ActionToggleMCPServer) tea.Cmd {
 		if err != nil {
 			return util.NewErrorMsg(fmt.Errorf("failed to toggle MCP server %s: %w", msg.Name, err))
 		}
-		
+
 		action := "enabled"
 		if !msg.Enable {
 			action = "disabled"
@@ -6142,7 +6154,7 @@ func (m *UI) restartMCPServer(msg dialog.ActionRestartMCPServer) tea.Cmd {
 		if err != nil {
 			return util.NewErrorMsg(fmt.Errorf("failed to restart MCP server %s: %w", msg.Name, err))
 		}
-		
+
 		return util.NewInfoMsg(fmt.Sprintf("MCP server %s restarted successfully", msg.Name))
 	}
 }

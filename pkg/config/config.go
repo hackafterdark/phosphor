@@ -194,8 +194,22 @@ type ProviderConfig struct {
 	// only explicitly listed models are used.
 	AutoDiscoverModels *bool `json:"discover_models,omitempty" jsonschema:"description=Auto-discover models from /v1/models endpoint. When true with existing models they are merged (yours win),default=true"`
 
+	// DiscoverOverrides lets users set capabilities for auto-discovered
+	// models, keyed by model ID. Discovered models have no attachment
+	// support by default; enable it here for vision models (e.g. llava).
+	// Explicitly listed models under Models are unaffected.
+	DiscoverOverrides map[string]DiscoverOverride `json:"discover_overrides,omitempty" jsonschema:"description=Per-model capability overrides applied to auto-discovered models, keyed by model ID"`
+
 	// The provider models
 	Models []catwalk.Model `json:"models,omitempty" jsonschema:"description=List of models available from this provider"`
+}
+
+// DiscoverOverride holds capability overrides for a single auto-discovered
+// model. Only fields that are set (non-nil) are applied; the rest keep the
+// discovery default.
+type DiscoverOverride struct {
+	// SupportsAttachments enables image/file attachments for the model.
+	SupportsAttachments *bool `json:"supports_attachments,omitempty" jsonschema:"description=Whether this discovered model supports image attachments"`
 }
 
 // ToProvider converts the [ProviderConfig] to a [catwalk.Provider].

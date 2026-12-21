@@ -219,3 +219,67 @@ func TestStripV1Suffix(t *testing.T) {
 		require.Equal(t, tt.want, got, "stripV1Suffix(%q)", tt.input)
 	}
 }
+
+// TestDiscoverModels_Overrides verifies that capability overrides are applied
+// to auto-discovered models, and that discovered models without an override
+// keep SupportsImages=false.
+func TestDiscoverModels_Overrides(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data": [
+			{"id": "llava-v1.6", "object": "model"},
+			{"id": "text-model", "object": "model"}
+		]}`))
+	}))
+	defer server.Close()
+
+	cfg := Config{
+		ID:      "test",
+		BaseURL: server.URL + "/v1",
+		Overrides: map[string]ModelOverrides{
+			"llava-v1.6": {SupportsImages: true},
+			// text-model has no override; should stay SupportsImages=false.
+		},
+	}
+
+	models, err := DiscoverModels(context.Background(), cfg, &mockResolver{})
+	require.NoError(t, err)
+	require.Len(t, models, 2)
+
+	for _, m := range models {
+		switch m.ID {
+		case "llava-v1.6":
+			require.True(t, m.SupportsImages, "llava should have SupportsImages=true via override")
+		case "text-model":
+			require.False(t, m.SupportsImages, "text-model should keep SupportsImages=false")
+		}
+	}
+}
+
+// TestDiscoverModels_OverridesDoNotAffectExisting verifies that overrides
+// only apply to newly discovered models, not to user-specified existing ones.
+func TestDiscoverModels_OverridesDoNotAffectExisting(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data": [{"id": "model-a", "object": "model"}]}`))
+	}))
+	defer server.Close()
+
+	cfg := Config{
+		ID:      "test",
+		BaseURL: server.URL + "/v1",
+		ExistingModels: []catwalk.Model{
+			// User already set SupportsImages=true on this one.
+			{ID: "model-a", Name: "My Model", SupportsImages: true},
+		},
+		Overrides: map[string]ModelOverrides{
+			"model-a": {SupportsImages: false}, // would flip it if applied
+		},
+	}
+
+	models, err := DiscoverModels(context.Background(), cfg, &mockResolver{})
+	require.NoError(t, err)
+	require.Len(t, models, 1)
+	// Existing model wins; its SupportsImages should be untouched.
+	require.True(t, models[0].SupportsImages)
+}
