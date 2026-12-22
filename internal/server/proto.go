@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/hackafterdark/phosphor/internal/backend"
@@ -478,26 +479,90 @@ func (c *controllerV1) handleGetWorkspaceSessionHistory(w http.ResponseWriter, r
 	jsonEncode(w, history)
 }
 
-// handleGetWorkspaceSessionMessages returns all messages for a session.
+// handleGetWorkspaceSessionMessages returns a paginated page of messages
+// for a session.
 //
-//	@Summary		Get session messages
+//	@Summary		Get session messages (paginated)
+//	@Description	Returns a page of messages with pagination metadata.
 //	@Tags			sessions
 //	@Produce		json
-//	@Param			id	path		string			true	"Workspace ID"
-//	@Param			sid	path		string			true	"Session ID"
-//	@Success		200	{array}		proto.Message
-//	@Failure		404	{object}	proto.Error
-//	@Failure		500	{object}	proto.Error
+//	@Param			id		path		string			true	"Workspace ID"
+//	@Param			sid		path		string			true	"Session ID"
+//	@Param			limit	query		int				false	"Max messages per page (0=unlimited, default 50, max 1000)"
+//	@Param			offset	query		int				false	"Number of messages to skip (default 0)"
+//	@Param			order	query		string			false	"Sort order: asc or desc (default desc)"
+//	@Success		200		{object}	proto.MessagePage
+//	@Failure		400		{object}	proto.Error
+//	@Failure		404		{object}	proto.Error
+//	@Failure		500		{object}	proto.Error
 //	@Router			/workspaces/{id}/sessions/{sid}/messages [get]
 func (c *controllerV1) handleGetWorkspaceSessionMessages(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	sid := r.PathValue("sid")
-	messages, err := c.backend.ListSessionMessages(r.Context(), id, sid)
+
+	q := r.URL.Query()
+
+	limit := 50
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			jsonError(w, http.StatusBadRequest, "limit must be a non-negative integer")
+			return
+		}
+		if n > 1000 {
+			n = 1000
+		}
+		limit = n
+	}
+
+	offset := 0
+	if v := q.Get("offset"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			jsonError(w, http.StatusBadRequest, "offset must be a non-negative integer")
+			return
+		}
+		offset = n
+	}
+
+	desc := true
+	orderStr := "desc"
+	if v := q.Get("order"); v != "" {
+		switch v {
+		case "asc":
+			desc = false
+			orderStr = "asc"
+		case "desc":
+			desc = true
+			orderStr = "desc"
+		default:
+			jsonError(w, http.StatusBadRequest, "order must be 'asc' or 'desc'")
+			return
+		}
+	}
+
+	messages, total, err := c.backend.ListSessionMessagesPaginated(r.Context(), id, sid, limit, offset, desc)
 	if err != nil {
 		c.handleError(w, r, err)
 		return
 	}
-	jsonEncode(w, messagesToProto(messages))
+
+	hasMore := false
+	if limit > 0 {
+		hasMore = offset+len(messages) < total
+	}
+
+	page := proto.MessagePage{
+		Messages: messagesToProto(messages),
+		Pagination: proto.PaginationInfo{
+			Total:   total,
+			Limit:   limit,
+			Offset:  offset,
+			Order:   orderStr,
+			HasMore: hasMore,
+		},
+	}
+	jsonEncode(w, page)
 }
 
 // handlePutWorkspaceSession updates a session.

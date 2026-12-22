@@ -2636,13 +2636,14 @@ const docTemplate = `{
         },
         "/workspaces/{id}/sessions/{sid}/messages": {
             "get": {
+                "description": "Returns a page of messages with pagination metadata.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "sessions"
                 ],
-                "summary": "Get session messages",
+                "summary": "Get session messages (paginated)",
                 "parameters": [
                     {
                         "type": "string",
@@ -2657,16 +2658,37 @@ const docTemplate = `{
                         "name": "sid",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Max messages per page (0=unlimited, default 50, max 1000)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Number of messages to skip (default 0)",
+                        "name": "offset",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort order: asc or desc (default desc)",
+                        "name": "order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/github_com_hackafterdark_phosphor_internal_proto.Message"
-                            }
+                            "$ref": "#/definitions/proto.MessagePage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
                         }
                     },
                     "404": {
@@ -4902,6 +4924,20 @@ const docTemplate = `{
                 "MCPStateError"
             ]
         },
+        "proto.MessagePage": {
+            "type": "object",
+            "properties": {
+                "messages": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_hackafterdark_phosphor_internal_proto.Message"
+                    }
+                },
+                "pagination": {
+                    "$ref": "#/definitions/proto.PaginationInfo"
+                }
+            }
+        },
         "proto.MessageRole": {
             "type": "string",
             "enum": [
@@ -4916,6 +4952,26 @@ const docTemplate = `{
                 "System",
                 "Tool"
             ]
+        },
+        "proto.PaginationInfo": {
+            "type": "object",
+            "properties": {
+                "has_more": {
+                    "type": "boolean"
+                },
+                "limit": {
+                    "type": "integer"
+                },
+                "offset": {
+                    "type": "integer"
+                },
+                "order": {
+                    "type": "string"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
         },
         "proto.PermissionAction": {
             "type": "string",
@@ -5023,8 +5079,10 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "content": {
-                    "type": "string",
-                    "format": "byte"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "result": {
                     "$ref": "#/definitions/proto.SkillReadResult"
