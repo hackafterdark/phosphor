@@ -1756,6 +1756,15 @@ definitions:
     - MCPStateStarting
     - MCPStateConnected
     - MCPStateError
+  proto.MessagePage:
+    properties:
+      messages:
+        items:
+          $ref: '#/definitions/github_com_hackafterdark_phosphor_internal_proto.Message'
+        type: array
+      pagination:
+        $ref: '#/definitions/proto.PaginationInfo'
+    type: object
   proto.MessageRole:
     enum:
     - assistant
@@ -1768,6 +1777,19 @@ definitions:
     - User
     - System
     - Tool
+  proto.PaginationInfo:
+    properties:
+      has_more:
+        type: boolean
+      limit:
+        type: integer
+      offset:
+        type: integer
+      order:
+        type: string
+      total:
+        type: integer
+    type: object
   proto.PermissionAction:
     enum:
     - allow
@@ -1838,8 +1860,9 @@ definitions:
   proto.ReadSkillResponse:
     properties:
       content:
-        format: byte
-        type: string
+        items:
+          type: integer
+        type: array
       result:
         $ref: '#/definitions/proto.SkillReadResult'
     type: object
@@ -3735,6 +3758,7 @@ paths:
       - sessions
   /workspaces/{id}/sessions/{sid}/messages:
     get:
+      description: Returns a page of messages with pagination metadata.
       parameters:
       - description: Workspace ID
         in: path
@@ -3746,15 +3770,29 @@ paths:
         name: sid
         required: true
         type: string
+      - description: Max messages per page (0=unlimited, default 50, max 1000)
+        in: query
+        name: limit
+        type: integer
+      - description: Number of messages to skip (default 0)
+        in: query
+        name: offset
+        type: integer
+      - description: 'Sort order: asc or desc (default desc)'
+        in: query
+        name: order
+        type: string
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            items:
-              $ref: '#/definitions/github_com_hackafterdark_phosphor_internal_proto.Message'
-            type: array
+            $ref: '#/definitions/proto.MessagePage'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/proto.Error'
         "404":
           description: Not Found
           schema:
@@ -3763,7 +3801,7 @@ paths:
           description: Internal Server Error
           schema:
             $ref: '#/definitions/proto.Error'
-      summary: Get session messages
+      summary: Get session messages (paginated)
       tags:
       - sessions
   /workspaces/{id}/sessions/{sid}/messages/user:

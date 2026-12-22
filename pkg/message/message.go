@@ -53,6 +53,7 @@ type Service interface {
 	ListUnfiltered(ctx context.Context, sessionID string) ([]Message, error)
 	ListUserMessages(ctx context.Context, sessionID string) ([]Message, error)
 	ListAllUserMessages(ctx context.Context) ([]Message, error)
+	ListPage(ctx context.Context, sessionID string, limit int, offset int, desc bool) ([]Message, int, error)
 	Delete(ctx context.Context, id string) error
 	DeleteSessionMessages(ctx context.Context, sessionID string) error
 
@@ -508,6 +509,43 @@ func (s *service) ListUnfiltered(ctx context.Context, sessionID string) ([]Messa
 		}
 	}
 	return messages, nil
+}
+
+func (s *service) ListPage(ctx context.Context, sessionID string, limit int, offset int, desc bool) ([]Message, int, error) {
+	type pager interface {
+		CountSessionMessages(ctx context.Context, sessionID string) (int, error)
+		ListSessionMessagesPage(ctx context.Context, sessionID string, limit int, offset int, desc bool) ([]db.Message, error)
+	}
+	p, ok := s.q.(pager)
+	if !ok {
+		return nil, 0, fmt.Errorf("message service: querier does not support pagination")
+	}
+
+	total, err := p.CountSessionMessages(ctx, sessionID)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	dbLimit := limit
+	if dbLimit <= 0 {
+		dbLimit = 1 << 30
+	}
+
+	dbMessages, err := p.ListSessionMessagesPage(ctx, sessionID, dbLimit, offset, desc)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	messages := make([]Message, 0, len(dbMessages))
+	for _, dbMessage := range dbMessages {
+		msg, err := s.fromDBItem(dbMessage)
+		if err != nil {
+			return nil, 0, err
+		}
+		messages = append(messages, msg)
+	}
+
+	return messages, total, nil
 }
 
 func (s *service) ListUserMessages(ctx context.Context, sessionID string) ([]Message, error) {

@@ -103,6 +103,21 @@ func (b *Backend) ListSessionMessages(ctx context.Context, workspaceID, sessionI
 	return ws.Messages.List(ctx, sessionID)
 }
 
+// ListSessionMessagesPaginated returns a page of messages for a session
+// along with the total count. limit <= 0 means unlimited. offset is the
+// number of messages to skip. desc controls ordering (true = newest first).
+func (b *Backend) ListSessionMessagesPaginated(ctx context.Context, workspaceID, sessionID string, limit, offset int, desc bool) ([]message.Message, int, error) {
+	ws, err := b.GetWorkspace(workspaceID)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	if err := ws.Messages.FlushAll(ctx); err != nil {
+		return nil, 0, err
+	}
+	return ws.Messages.ListPage(ctx, sessionID, limit, offset, desc)
+}
+
 // ListSessionHistory returns the history items for a session.
 func (b *Backend) ListSessionHistory(ctx context.Context, workspaceID, sessionID string) (any, error) {
 	ws, err := b.GetWorkspace(workspaceID)

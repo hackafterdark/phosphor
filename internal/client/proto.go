@@ -502,8 +502,13 @@ func (c *Client) InitiateAgentProcessing(ctx context.Context, id string) error {
 }
 
 // ListMessages retrieves all messages for a session as proto types.
+// It requests unlimited messages in ascending order so the TUI receives
+// the full conversation history.
 func (c *Client) ListMessages(ctx context.Context, id string, sessionID string) ([]proto.Message, error) {
-	rsp, err := c.get(ctx, fmt.Sprintf("/workspaces/%s/sessions/%s/messages", id, sessionID), nil, nil)
+	q := url.Values{}
+	q.Set("limit", "0")
+	q.Set("order", "asc")
+	rsp, err := c.get(ctx, fmt.Sprintf("/workspaces/%s/sessions/%s/messages", id, sessionID), q, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get messages: %w", err)
 	}
@@ -511,11 +516,37 @@ func (c *Client) ListMessages(ctx context.Context, id string, sessionID string) 
 	if rsp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("failed to get messages: status code %d", rsp.StatusCode)
 	}
-	var msgs []proto.Message
-	if err := json.NewDecoder(rsp.Body).Decode(&msgs); err != nil && !errors.Is(err, io.EOF) {
+	var page proto.MessagePage
+	if err := json.NewDecoder(rsp.Body).Decode(&page); err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("failed to decode messages: %w", err)
 	}
-	return msgs, nil
+	return page.Messages, nil
+}
+
+// ListMessagesPage retrieves a single page of messages for a session.
+// limit <= 0 means unlimited. desc controls ordering (true = newest first).
+func (c *Client) ListMessagesPage(ctx context.Context, id string, sessionID string, limit int, offset int, desc bool) ([]proto.Message, *proto.PaginationInfo, error) {
+	q := url.Values{}
+	q.Set("limit", fmt.Sprintf("%d", limit))
+	q.Set("offset", fmt.Sprintf("%d", offset))
+	if desc {
+		q.Set("order", "desc")
+	} else {
+		q.Set("order", "asc")
+	}
+	rsp, err := c.get(ctx, fmt.Sprintf("/workspaces/%s/sessions/%s/messages", id, sessionID), q, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to get messages: %w", err)
+	}
+	defer rsp.Body.Close()
+	if rsp.StatusCode != http.StatusOK {
+		return nil, nil, fmt.Errorf("failed to get messages: status code %d", rsp.StatusCode)
+	}
+	var page proto.MessagePage
+	if err := json.NewDecoder(rsp.Body).Decode(&page); err != nil {
+		return nil, nil, fmt.Errorf("failed to decode messages: %w", err)
+	}
+	return page.Messages, &page.Pagination, nil
 }
 
 // GetSession retrieves a specific session as a proto type.
