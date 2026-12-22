@@ -524,7 +524,8 @@ func (c *Client) ListMessages(ctx context.Context, id string, sessionID string) 
 }
 
 // ListMessagesPage retrieves a single page of messages for a session.
-// limit <= 0 means unlimited. desc controls ordering (true = newest first).
+// limit=0 means unlimited; positive values are capped at 1000 by the server.
+// desc controls ordering (true = newest first).
 func (c *Client) ListMessagesPage(ctx context.Context, id string, sessionID string, limit int, offset int, desc bool) ([]proto.Message, *proto.PaginationInfo, error) {
 	q := url.Values{}
 	q.Set("limit", fmt.Sprintf("%d", limit))

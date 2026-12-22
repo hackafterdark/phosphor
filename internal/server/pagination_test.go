@@ -30,13 +30,14 @@ func TestHandleGetWorkspaceSessionMessages_Pagination(t *testing.T) {
 
 	msgSvc := message.NewService(q)
 
-	for i := range 7 {
-		_, err := msgSvc.Create(t.Context(), sess.ID, message.CreateMessageParams{
+	var ids []string
+	for range 7 {
+		msg, err := msgSvc.Create(t.Context(), sess.ID, message.CreateMessageParams{
 			Role:  message.User,
 			Parts: []message.ContentPart{message.TextContent{Text: "msg"}},
 		})
 		require.NoError(t, err)
-		_ = i
+		ids = append(ids, msg.ID)
 	}
 	require.NoError(t, msgSvc.FlushAll(t.Context()))
 
@@ -126,6 +127,26 @@ func TestHandleGetWorkspaceSessionMessages_Pagination(t *testing.T) {
 		require.Equal(t, "asc", page.Pagination.Order)
 		require.Equal(t, 7, page.Pagination.Total)
 		require.Len(t, page.Messages, 7)
+		// Verify ascending order matches insertion order.
+		for i, msg := range page.Messages {
+			require.Equal(t, ids[i], msg.ID, "message at index %d should match insertion order", i)
+		}
+	})
+
+	t.Run("order_desc_default", func(t *testing.T) {
+		resp, err := http.Get(baseURL + "?limit=3")
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+
+		var page proto.MessagePage
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&page))
+		require.Equal(t, "desc", page.Pagination.Order)
+		require.Len(t, page.Messages, 3)
+		// Descending: first message should be the last inserted.
+		require.Equal(t, ids[6], page.Messages[0].ID)
+		require.Equal(t, ids[5], page.Messages[1].ID)
+		require.Equal(t, ids[4], page.Messages[2].ID)
 	})
 
 	t.Run("invalid_limit", func(t *testing.T) {
